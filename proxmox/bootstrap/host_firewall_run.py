@@ -53,7 +53,7 @@ def snapshot(api, c):
                 for row in raw['aliases']))
         aliases = [row for row in raw['aliases'] if row['name'].lower() == 'local_network']
         require(len(aliases) <= 1)
-        result['local_network'] = {key: aliases[0][key] for key in alias} if aliases else None
+        result['local_network'] = contract.alias_values(aliases[0], alias) if aliases else None
     return result, raw
 
 
