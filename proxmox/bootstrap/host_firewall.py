@@ -173,6 +173,7 @@ def local_network(c):
 
 
 def alias_values(observed, expected):
+    """Proxmox may omit the /32 suffix when it returns a single IPv4 host."""
     values = {key: observed[key] for key in expected}
     if values['cidr'] == expected['cidr'] + '/32':
         values['cidr'] = expected['cidr']

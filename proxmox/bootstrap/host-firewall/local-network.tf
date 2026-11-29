@@ -4,7 +4,6 @@ resource "proxmox_virtual_environment_firewall_alias" "local_network" {
     proxmox_virtual_environment_cluster_firewall.cluster,
   ]
   name    = "local_network"
-  # Proxmox returns an IPv4 host alias without the /32 suffix.
   cidr    = var.policy.host_address
   comment = "HomeLab standalone host management"
 
