@@ -62,7 +62,9 @@ Historical sealed v1 component configurations may contain retired fields. HomeLa
 
 The ordinary [saved-plan guard](../../proxmox/applications/plan_policy.py) admits the selected guest, its two baseline firewall resources, and one managed `ip_filter` IP set for each [NIC selecting source filtering](networks.md#field-guest-nic-ip-filter). Fresh creation requires creates for exactly that selected resource set with absent prior resources; without selected IP filters this is the three-resource baseline. Existing resources allow only update or no-op, preserving node, VMID, disk, operating system, unprivileged/protection flags and purge-on-destroy policy. Mount-point changes are limited to the PBS exceptions below. The planned guest must be active. Import, move, adoption and replacement are refused.
 
-For an existing guest, the disk and mount-point blocks stay fixed except for the [declared PBS backup changes](backup.md#syntax). The saved plan can reconcile backup flags and one newly allocated staging mount. On an already managed guest, [separately approved storage preparation](../backup/configure.md#prepare-storage-for-an-already-managed-guest) attaches that empty mount first. Later ordinary CD can grow the owned staging subvolume in place while preserving the other mounts, volume identities and order. Device attachment follows its separate host-capability procedure. These execution checks apply after the compiler validates the configuration and generates a packet.
+Ordinary CD can increase [`root_gib`](guests.md#guest-resources-root-gib) for an owned ZFS root subvolume on a guest without a recording bind. The controller verifies the volume and current size, submits one native resize with the configuration digest, then admits only that exact size difference in the refreshed backend. The guest's protection setting stays enabled. A failed deployment after a resize request retains the hold for forward reconciliation because root growth cannot be reversed.
+
+Mount-point exceptions follow the [declared PBS backup changes](backup.md#syntax). The saved plan can reconcile backup flags and one newly allocated staging mount. On an already managed guest, [separately approved storage preparation](../backup/configure.md#prepare-storage-for-an-already-managed-guest) attaches that empty mount first. Later CD can grow the owned staging subvolume while preserving the other mounts, volume identities and order. Device attachment follows its separate host-capability procedure.
 
 ## Change effects
 
@@ -70,7 +72,7 @@ For an existing guest, the disk and mount-point blocks stay fixed except for the
 | --- | --- |
 | Display name | Cosmetic; must not rename persistent resources |
 | CPU/memory/startup | Changes desired infrastructure; planned guest must be active; permitted updates still need actual native and service verification |
-| Disk/mount-point block | Existing disk size, mount paths and storage locations are fixed. The [PBS staging contract](backup.md#backup-client-staging-volume) allows growth of the owned staging subvolume. |
+| Disk/mount-point block | An owned ZFS root disk and the [PBS staging subvolume](backup.md#backup-client-staging-volume) can grow in place. Mount paths and storage locations stay fixed. |
 | NIC/address/gateway | Changes reachability and desired infrastructure; management/identity/traffic checks apply |
 | Template/profile default | Affects inheriting instances; compare effective output before adoption |
 | Software/image/runtime | Changes selected packages or services; checks still protect health, process identity and managed data |

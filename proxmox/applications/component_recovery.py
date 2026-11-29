@@ -254,6 +254,8 @@ def forward_settled(operation, marker):
     window = operation/'apply-window.json'
     require(not current.exists(window) or 'finished_at_ns' in read_json(window, private=True),
             'An unfinished infrastructure apply requires engineer reconciliation')
+    require(not current.exists(operation/'root-growth'/'request.json'),
+            'A submitted root growth requires forward reconciliation, never an automatic shrink')
 
 
 def reverse_settled(recovery, phase):

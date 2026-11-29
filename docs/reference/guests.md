@@ -57,7 +57,7 @@ These full paths are `guests.<id>.resources.<field>`; the same object is complet
 | --- | --- | --- |
 | <a id="guest-resources-cpu-cores"></a>`cpu_cores` | 1–2147483647 | Requested CPU allocation; actual capacity and plan checks still apply |
 | <a id="guest-resources-memory-mib"></a>`memory_mib` | 256–2147483647 MiB | Must cover effective OS reserve and selected app reservations |
-| <a id="guest-resources-root-gib"></a>`root_gib` | 4–2147483647 GiB | An existing guest's disk block must remain unchanged; ordinary policy rejects increases and decreases |
+| <a id="guest-resources-root-gib"></a>`root_gib` | 4–2147483647 GiB | Ordinary CD can grow an owned ZFS root subvolume in place on a guest without a recording bind. Shrinkage and volume replacement are refused. |
 | <a id="guest-resources-os-reserve-mib"></a>`os_reserve_mib` | 0–2147483647 MiB | Must resolve to less than memory; runtime requirements may raise the effective reserve |
 
 ### Startup fields
@@ -135,7 +135,7 @@ The selected template supplies defaults; it does not provision a guest by itself
 <a id="changes"></a>
 ## Later deployments
 
-Keep the supported `fresh` configuration for ordinary updates. Ownership checks preserve the VMID, hostname, provider, storage and app names and paths; changing a label does not establish new ownership. CPU, memory, startup and NIC changes must pass the [saved-plan policy](lifecycle.md#infrastructure-plan-policy). That policy rejects disk and mount-point changes except for the exact [PBS backup-flag and staging-volume changes](backup.md#syntax). It also rejects replacement, import, adoption and an inactive planned guest. It does not guarantee online resizing, relocation or rollback.
+Keep the supported `fresh` configuration for ordinary updates. Ownership checks preserve the VMID, hostname, provider, storage and app names and paths. CPU, memory, startup and NIC changes must pass the [saved-plan policy](lifecycle.md#infrastructure-plan-policy). The policy supports the declared root growth and [PBS backup flag and staging changes](backup.md#syntax) while preserving owned volume identities. It refuses replacement, import, adoption and an inactive planned guest.
 
 ## Worked guest and inherited defaults
 
