@@ -52,6 +52,10 @@ class PBS:
         require(method in allowed and isinstance(path, str)
                 and any(re.fullmatch(pattern, path) for pattern in allowed[method]),
                 'Refuse an undeclared PBS API operation')
+        return self._request(method, path, fields)
+
+    def _request(self, method, path, fields=None):
+        """Pinned transport for callers that select their own finite operations."""
         require(fields is None or isinstance(fields, dict)
                 and all(isinstance(k, str) and isinstance(v, (str, int))
                     and not isinstance(v, bool) for k, v in fields.items()),
