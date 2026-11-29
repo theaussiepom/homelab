@@ -1,5 +1,5 @@
 """Finite capture recipes and path normalization; never execute authored commands."""
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 import re
 
 from private_io import require
@@ -49,8 +49,11 @@ def recipes(inventory):
     """Select only compiler-bound local services and owning native producers."""
     job = inventory['job']; result = {'pause': [], 'databases': []}
     apps = inventory['applications']
+    live = job['capture'].get('database_live', {})
     require(isinstance(apps, dict) and all(isinstance(key, str) and re.fullmatch(
         r'[a-z][a-z0-9_-]{0,62}', key) for key in apps), 'Use compiler-owned application identifiers')
+    require(set(live) <= {key for key, row in apps.items() if row['adapter'] == 'mariadb'},
+            'Bind live capture only to this guest MariaDB producer')
     require(set(job['capture']['pause']) <= set(apps), 'Bind quiescence to this guest')
     for app_id, app in apps.items():
         state = any(row.get('capture') == 'application-export' for row in app['storage'].values())
@@ -87,10 +90,18 @@ def recipes(inventory):
             if app['adapter'] == 'postgresql':
                 postgresql_client(producer['packages'])
             if app['adapter'] == 'mariadb':
-                require(app_id in job['capture']['database_lock'], 'Explicitly permit the database read lock')
+                require((app_id in job['capture']['database_lock']) != (app_id in live),
+                        'Select exactly one MariaDB capture method')
             if app['adapter'] == 'influxdb':
                 require(app_id in job['capture']['influx_tokens'], 'Bind the Influx operator-token reference')
-            result['databases'].append({'app': app_id, **producer})
+            recipe = {'app': app_id, **producer}
+            if app_id in live:
+                import backup_mariadb
+                roots = [row['path'] for row in app['storage'].values() if row.get('category') == 'database']
+                require(len(roots) == 1, 'Bind one native MariaDB data volume')
+                recipe.update(live_schemas=backup_mariadb.schemas(live[app_id]['schemas']),
+                              datadir=roots[0], timeout=job['limits']['timeout_seconds'])
+            result['databases'].append(recipe)
     return result
 
 
@@ -109,6 +120,10 @@ def database(row, destination):
     if adapter == 'postgresql':
         return ['runuser', '-u', 'postgres', '--', postgresql_client(row['packages']), '--no-password'], 'cluster.sql'
     if adapter == 'mariadb':
+        if 'live_schemas' in row:
+            return ['/usr/bin/python3', str(Path(__file__).with_name('backup_mariadb.py')),
+                    '--target', str(destination), '--datadir', row['datadir'], '--timeout', str(row['timeout']),
+                    *[part for name in row['live_schemas'] for part in ('--schema', name)]], None
         return ['mariadb-dump', '--protocol=socket', '--user=root', '--all-databases',
                 '--lock-all-tables', '--routines', '--events', '--triggers', '--hex-blob'], 'cluster.sql'
     require(adapter == 'influxdb', 'Use an admitted native database producer')

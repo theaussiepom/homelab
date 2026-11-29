@@ -62,13 +62,27 @@ class ControllerTests(unittest.TestCase):
         no_markers(self.state/str(row['vmid']))
         return self.cfg[name], 'a'*64
 
-    def execute(self, failure=''):
+    def execute(self, failure='', member=None):
         def launch(argv, **kw):
             name = argv[-2]
             return subprocess.Popen([sys.executable, '-c', PEER, name, failure if name == 'two' else ''], **kw)
         with patch.object(controller, 'command', side_effect=lambda cfg: ['peer', cfg['app']['backup']['job']['group']['member'], 'serve']), \
                 patch.object(controller, 'controls', return_value={}):
-            return controller.run(self.path, launch=launch, admission=self.admission)
+            return controller.run(self.path, launch=launch, admission=self.admission, member=member)
+
+    def test_member_capture_refuses_pauses_and_admits_only_the_selected_live_database(self):
+        with self.assertRaisesRegex(ValueError, 'declared'): self.execute(member='foreign')
+        with self.assertRaisesRegex(ValueError, 'live MariaDB'): self.execute(member='one')
+        value = self.cfg['one']['app']['backup']
+        value['job']['capture'].update(pause=[], database_live={'app':{'schemas':['example']}})
+        value['applications']['app'].update(adapter='mariadb', producer={'type':'mariadb','packages':[]},
+            storage={'database':{'category':'database','capture':'database-export','path':'/var/lib/mysql'}})
+        result = self.execute(member='one')
+        operation = self.state/'backup-groups'/result['generation']
+        self.assertEqual(set(json.loads((operation/'recovery-set.json').read_text())['members']), {'one'})
+        self.assertEqual(len(list(operation.glob('*.closed.json'))), 1)
+        import backup_readiness
+        backup_readiness.verify.assert_called_with(self.value, {'one':(self.cfg['one'],'a'*64)}, member='one')
 
     def test_all_peers_barrier_and_exact_success_close_only_own_holds(self):
         result = self.execute(); self.assertEqual(result['status'], 'passed')

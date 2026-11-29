@@ -65,6 +65,24 @@ class CaptureTests(unittest.TestCase):
             value = operational(); change(value)
             with self.subTest(case=changes.index(change)), self.assertRaises(ValueError): capture.recipes(value)
 
+    def test_live_mariadb_is_explicit_and_uses_only_its_native_helper(self):
+        value = operational(); app = value['applications']['app']
+        app.update(adapter='mariadb', producer={'type':'mariadb','packages':[]},
+                   storage={'database':{'path':'/var/lib/mysql','category':'database','capture':'database-export'}})
+        value['job'].update(limits={'timeout_seconds':300})
+        value['job']['capture'].update(pause=[], database_live={'app':{'schemas':['example']}})
+        recipe = capture.recipes(value)['databases'][0]
+        argv, output = capture.database(recipe, Path('/stage'))
+        self.assertIsNone(output); self.assertEqual(argv[0], '/usr/bin/python3')
+        self.assertTrue(argv[1].endswith('/backup_mariadb.py'))
+        self.assertEqual(argv[-2:], ['--schema','example'])
+        self.assertEqual(recipe['datadir'], '/var/lib/mysql')
+        for change in (lambda v: v['job']['capture'].update(database_lock=['app']),
+                       lambda v: v['job']['capture'].update(database_live={'foreign':{'schemas':['example']}}),
+                       lambda v: v['applications']['app'].update(storage={})):
+            other = copy.deepcopy(value); change(other)
+            with self.assertRaises(ValueError): capture.recipes(other)
+
     def test_native_database_commands_keep_engines_separate_and_passwords_out_of_argv(self):
         for kind in ('postgresql', 'mariadb', 'influxdb'):
             value = operational(); app = value['applications']['app']

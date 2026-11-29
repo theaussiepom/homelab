@@ -72,5 +72,5 @@
     group: root
     mode: '0444'
     follow: false
-  loop: [backup_client_key.py, backup_identity.py, backup_policy.py, backup_group.py, private_io.py]
+  loop: [backup_client_key.py, backup_identity.py, backup_policy.py, backup_mariadb.py, backup_group.py, private_io.py]
 

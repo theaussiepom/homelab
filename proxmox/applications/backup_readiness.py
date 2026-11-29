@@ -28,12 +28,13 @@ def legacy_holds(schedule):
                         'Preserve interrupted or foreign backup setup')
 
 
-def verify(schedule, admitted):
+def verify(schedule, admitted, *, member=None):
     """All desired members must have matching installed inputs in their own receipt."""
     import backup_controller
     backup_controller.schedule(schedule)
     require(schedule['schema'] == 'homelab-pbs-schedule-v2'
-            and set(admitted) == set(schedule['coverage']),
+            and set(admitted) == ({member} if member is not None else set(schedule['coverage']))
+            and set(admitted) <= set(schedule['coverage']),
             'Deploy guest-owned backup readiness for the complete declared group')
     legacy_holds(schedule)
     for name, (cfg, proof) in admitted.items():

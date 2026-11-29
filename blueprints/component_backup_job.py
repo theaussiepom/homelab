@@ -9,6 +9,7 @@ import backup_group
 import backup_capture
 import backup_policy
 import backup_identity
+import backup_mariadb
 from private_io import digest, encoded
 from component_errors import ComponentError, at
 
@@ -91,9 +92,17 @@ def job(value):
     for row in named(value.get('clients', {})).values():
         client(row, complete=True)
     capture = value['capture']
-    closed(capture, ('pause', 'database_lock', 'influx_tokens'))
+    closed(capture, ('pause', 'database_lock', 'influx_tokens'), ('database_live',))
     types.strings(capture['pause'], ids=True)
     types.strings(capture['database_lock'], ids=True)
+    for row in named(capture.get('database_live', {})).values():
+        closed(row, ('schemas',))
+        try:
+            backup_mariadb.schemas(row['schemas'])
+        except ValueError:
+            raise ComponentError('component.backup-live-schemas') from None
+    require(not set(capture['database_lock']) & set(capture.get('database_live', {})),
+            'component.backup-capture-selection')
     require(all(identifier(ref) for ref in named(capture['influx_tokens']).values()),
             'component.backup-secret')
 
@@ -110,7 +119,7 @@ def bind(resolver, value, bindings=None):
     capture = value['capture']
     apps = {key: app for key, app in resolver.apps.items() if app['guest'] in enrolled}
     require(set(capture['pause']) <= set(apps)
-            and set(capture['database_lock']) == {key for key, app in apps.items()
+            and set(capture['database_lock']) | set(capture.get('database_live', {})) == {key for key, app in apps.items()
                 if app['adapter'] == 'mariadb'}
             and set(capture['influx_tokens']) == {key for key, app in apps.items()
                 if app['adapter'] == 'influxdb'}, 'component.backup-capture-selection')
@@ -156,6 +165,10 @@ def bind(resolver, value, bindings=None):
                 'database_lock': [key for key in capture['database_lock'] if resolver.apps[key]['guest'] == guest_id],
                 'influx_tokens': {key: secret(ref) for key, ref in capture['influx_tokens'].items()
                     if resolver.apps[key]['guest'] == guest_id}}}
+        live = {key: copy.deepcopy(row) for key, row in capture.get('database_live', {}).items()
+                if resolver.apps[key]['guest'] == guest_id}
+        if live:
+            guest['backup']['job']['capture']['database_live'] = live
         guest['backup']['job']['group'] = {'name': value['name'],
             'member': guest['backup']['job']['destination']['backup_id']}
         try:

@@ -48,12 +48,20 @@ def validate(value):
     require(isinstance(dest['fingerprint'], str) and re.fullmatch(
         r'[0-9a-f]{2}(?::[0-9a-f]{2}){31}', dest['fingerprint']), 'Pin the PBS certificate fingerprint')
     schedule(value['schedule']); limits(value['limits'])
-    exact(value['capture'], ('pause', 'database_lock', 'influx_tokens'))
+    exact(value['capture'], ('pause', 'database_lock', 'influx_tokens'), ('database_live',))
+    live = value['capture'].get('database_live', {})
+    require(isinstance(live, dict) and len(live) <= 1024
+            and all(isinstance(key, str) and re.fullmatch(r'[a-z][a-z0-9_-]{0,62}', key) for key in live),
+            'Bind finite named live MariaDB producers')
+    import backup_mariadb
+    for row in live.values():
+        exact(row, ('schemas',)); backup_mariadb.schemas(row['schemas'])
     for field in ('pause', 'database_lock'):
         selected = value['capture'][field]
         require(isinstance(selected, list) and len(selected) <= 1024
                 and all(isinstance(key, str) and re.fullmatch(r'[a-z][a-z0-9_-]{0,62}', key) for key in selected)
                 and len(set(selected)) == len(selected), 'Bind finite named backup producers')
+    require(not set(live) & set(value['capture']['database_lock']), 'Select one MariaDB capture method')
     exact(value['secrets'], ('password', 'encryption_key'), ('key_password',))
     require(isinstance(value['capture']['influx_tokens'], dict)
             and len(value['capture']['influx_tokens']) <= 1024, 'Bind native Influx token references')
