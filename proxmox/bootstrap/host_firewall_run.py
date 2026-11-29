@@ -123,6 +123,36 @@ def run(c, work, source, *, root=ROOT):
         os.umask(previous_umask)
 
 
+def pinned_commands(attempt, backend, token):
+    rc = attempt / 'tofu.rc'
+    io.write_new(rc, b'disable_checkpoint = true\nprovider_installation { direct { include = ["registry.opentofu.org/bpg/proxmox"] } }\n')
+    env = environment(token, rc)
+    tofu = ['/usr/local/bin/tofu', '-chdir=' + str(attempt)]
+
+    def command(name, args):
+        path = attempt / (name + '.stdout')
+        with io.private_writer(path, exclusive=True) as out, \
+             io.private_writer(attempt / (name + '.stderr'), exclusive=True) as err:
+            result = (apply_process(tofu + args, attempt, out, err, env) if name == 'apply' else
+                      subprocess.run(tofu + args, stdout=out, stderr=err, env=env, timeout=900))
+        require(result.returncode == 0)
+        return path
+
+    command('init', ['init', '-input=false', '-lockfile=readonly', '-backend-config=path=' + str(backend)])
+    version = io.read_json(command('version', ['version', '-json']), private=True)
+    require(version['terraform_version'] == '1.13.1'
+            and version['provider_selections'] == {'registry.opentofu.org/bpg/proxmox': '0.117.0'})
+    return command
+
+
+def verify_no_change(command, attempt, c, live):
+    verified = attempt / 'verified.tfplan'
+    command('verify', ['plan', '-input=false', '-lock-timeout=30s', '-detailed-exitcode', '-out=' + str(verified)])
+    final_plan = io.read_json(command('verify-show', ['show', '-json', str(verified)]), private=True)
+    contract.check_plan(final_plan, c, live)
+    require(all(row['change']['actions'] == ['no-op'] for row in final_plan['resource_changes']))
+
+
 def run_locked(c, work, source, root):
     io.private_directory(work)
     hold, marker = root / 'BOOTSTRAP-CD-HOLD.json', root / 'CONFIGURING'
@@ -152,22 +182,7 @@ def run_locked(c, work, source, root):
         for name, raw in template.items():
             io.write_new(attempt / name, raw)
         io.write_new(attempt / 'policy.auto.tfvars.json', io.encoded({'policy': c}))
-        rc = attempt / 'tofu.rc'
-        io.write_new(rc, b'disable_checkpoint = true\nprovider_installation { direct { include = ["registry.opentofu.org/bpg/proxmox"] } }\n')
-        env = environment(token, rc)
-        tofu = ['/usr/local/bin/tofu', '-chdir=' + str(attempt)]
-
-        def command(name, args, accepted=(0,)):
-            with io.private_writer(attempt / (name + '.stdout'), exclusive=True) as out, \
-                 io.private_writer(attempt / (name + '.stderr'), exclusive=True) as err:
-                p = (apply_process(tofu + args, attempt, out, err, env) if name == 'apply' else
-                     subprocess.run(tofu + args, stdout=out, stderr=err, env=env, timeout=900))
-            require(p.returncode in accepted)
-            return attempt / (name + '.stdout')
-
-        command('init', ['init', '-input=false', '-lockfile=readonly', '-backend-config=path=' + str(backend)])
-        version = io.read_json(command('version', ['version', '-json']), private=True)
-        require(version['terraform_version'] == '1.13.1' and version['provider_selections'] == {'registry.opentofu.org/bpg/proxmox': '0.117.0'})
+        command = pinned_commands(attempt, backend, token)
         plan = attempt / 'host.tfplan'
         command('plan', ['plan', '-input=false', '-lock-timeout=30s', '-out=' + str(plan)])
         shown = io.read_json(command('show', ['show', '-json', str(plan)]), private=True)
@@ -186,12 +201,8 @@ def run_locked(c, work, source, root):
         require(after == expected)
         current = state(io.regular(backend, private=True), c, after)
         require(current['lineage'] == identity['lineage'] and current['serial'] >= identity['serial'])
-        verified = attempt / 'verified.tfplan'
-        command('verify', ['plan', '-input=false', '-lock-timeout=30s', '-detailed-exitcode', '-out=' + str(verified)])
-        final_plan = io.read_json(command('verify-show', ['show', '-json', str(verified)]), private=True)
-        contract.check_plan(final_plan, c, after)
-        require(all(r['change']['actions'] == ['no-op'] for r in final_plan['resource_changes'])
-                and source_digest(source, c) == source_sha and sources(c) == template)
+        verify_no_change(command, attempt, c, after)
+        require(source_digest(source, c) == source_sha and sources(c) == template)
         require(io.regular(marker, private=True) == io.regular(hold, private=True) == claim_raw)
         io.write(work / 'policy.auto.tfvars.json', {'policy': c})
         result = {'status': 'passed', 'api_verified': True, 'provider_noop': True, 'kernel_verified': False}
