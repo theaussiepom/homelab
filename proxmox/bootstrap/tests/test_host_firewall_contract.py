@@ -208,12 +208,20 @@ class PlanControls(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 h.validate(dict(config(), local_network=value))
         c = dict(config(), local_network='host-only')
-        self.assertEqual(h.local_network(c)['cidr'], '198.18.25.10/32')
+        self.assertEqual(h.local_network(c)['cidr'], '198.18.25.10')
         for existing in (None, h.local_network(c)):
             previous = dict(before(c), local_network=existing)
             desired = plan(c, previous)
             self.assertTrue(h.check_plan(desired, c, previous))
+            explicit_prefix = deepcopy(desired)
+            change = explicit_prefix['resource_changes'][-1]['change']
+            cidr = c['host_address'] + '/32'
+            change['after']['cidr'] = cidr
+            if existing:
+                change['before']['cidr'] = cidr
+            self.assertTrue(h.check_plan(explicit_prefix, c, previous))
             for key, value in (('name', 'management'), ('cidr', '198.18.25.0/24'),
+                               ('cidr', '198.18.25.11/32'),
                                ('node_name', c['node']), ('vm_id', 100), ('container_id', 100)):
                 bad = deepcopy(desired)
                 bad['resource_changes'][-1]['change']['after'][key] = value

@@ -26,7 +26,7 @@ run "desired_policy" {
   command = plan
   assert {
     condition = (proxmox_virtual_environment_firewall_alias.local_network.name == "local_network" &&
-      proxmox_virtual_environment_firewall_alias.local_network.cidr == "198.18.25.10/32" &&
+      proxmox_virtual_environment_firewall_alias.local_network.cidr == "198.18.25.10" &&
       proxmox_virtual_environment_firewall_alias.local_network.node_name == null &&
       proxmox_virtual_environment_firewall_alias.local_network.container_id == null &&
     proxmox_virtual_environment_firewall_alias.local_network.vm_id == null)

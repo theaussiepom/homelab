@@ -167,16 +167,23 @@ def no_true(value):
 
 def local_network(c):
     if 'local_network' in c:
-        return {'name': 'local_network', 'cidr': c['host_address'] + '/32',
+        return {'name': 'local_network', 'cidr': c['host_address'],
                 'comment': LOCAL_NETWORK_COMMENT}
     return None
+
+
+def alias_values(observed, expected):
+    values = {key: observed[key] for key in expected}
+    if values['cidr'] == expected['cidr'] + '/32':
+        values['cidr'] = expected['cidr']
+    return values
 
 
 def check_alias_attributes(attrs, expected, *, creating=False):
     closed(attrs, ('id', 'name', 'cidr', 'comment', 'node_name', 'vm_id', 'container_id'))
     require(attrs['id'] == (None if creating else 'local_network')
             and all(attrs[k] is None for k in ('node_name', 'vm_id', 'container_id'))
-            and {k: attrs[k] for k in expected} == expected)
+            and alias_values(attrs, expected) == expected)
 
 
 def plan_rules(value, planned=False):
