@@ -90,7 +90,8 @@ def refresh_values(value):
 
 
 def owned_resource_drift(rows, changes, node, vmid, serial_device, *, backup_selection=None,
-                         backup_staging=None, recording_mount=None, resources=None, staging_growth=None):
+                         backup_staging=None, recording_mount=None, resources=None, staging_growth=None,
+                         root_growth=None):
     """Retain ownership evidence without vetoing mutable current-to-target updates."""
     if rows is None or rows == []:
         return True
@@ -129,6 +130,8 @@ def owned_resource_drift(rows, changes, node, vmid, serial_device, *, backup_sel
         if address != GUEST_RESOURCE:
             continue
         old, new = refresh_values(before), refresh_values(after)
+        if root_growth is not None and (old.get('disk'), new.get('disk')) == root_growth:
+            old['disk'] = new['disk']
         if staging_growth is not None and (old.get('mount_point'), new.get('mount_point')) == staging_growth:
             old['mount_point'] = new['mount_point']
         if not all(
@@ -252,7 +255,7 @@ def fresh_mount_unknowns(after, unknown):
 
 def check_plan(value, node, vmid, *, existing, protected_guests, serial_device=None,
                backup_selection=None, backup_staging=None, recording_mount=None, ip_filter_slots=(),
-               staging_growth=None):
+               staging_growth=None, root_growth=None):
     """Validate the exact saved plan under an explicit backend custody decision."""
     require(type(existing) is bool, "Select creation or reconciliation explicitly")
     protected = protected_guests
@@ -363,6 +366,10 @@ def check_plan(value, node, vmid, *, existing, protected_guests, serial_device=N
                 row["address"]
                 == "module.guest.proxmox_virtual_environment_container.guest"
             ):
+                if root_growth is not None:
+                    require(refresh_values(before).get('disk') == root_growth[1]
+                            and not has_unknown(unknown.get('disk')),
+                            'The saved plan must refresh the exact enlarged root disk')
                 require(
                     all(
                         (backup_flags(before.get(key), after.get(key), backup_selection, backup_staging)
@@ -383,6 +390,7 @@ def check_plan(value, node, vmid, *, existing, protected_guests, serial_device=N
     require(owned_resource_drift(value.get('resource_drift'), rows, node, vmid, serial_device,
                                 backup_selection=backup_selection, backup_staging=backup_staging,
                                 staging_growth=staging_growth,
+                                root_growth=root_growth,
                                 recording_mount=recording_mount,
                                 resources=resources),
             'Preserve owned resource identities, immutable data and complete refreshed evidence')

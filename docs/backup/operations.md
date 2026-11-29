@@ -107,6 +107,8 @@ After the first datastore exists, configure its maintenance in PBS under the cho
 
 Choose times that fit measured backup/verification runtime and storage load. Retention must meet your recovery objectives and available capacity; there is no universal safe count. Preserve required known-good snapshots before destructive retention changes. See [PBS maintenance behavior](https://pbs.proxmox.com/docs/maintenance.html) for scheduling, verification and garbage-collection grace periods.
 
+Sites that schedule pruning through CD can call `blueprints/backup_retention.py` with `--stack`, `--site-root` and `--policy` from a protected main push using the existing backup setup Environment. Preview the exact namespace depth and retention counts in PBS first. The JSON policy uses schema `homelab-pbs-retention-v1` and sets `schedule`, `gc-schedule`, `max-depth`, `keep-daily`, `keep-weekly` and `keep-monthly`. Times follow the PBS server clock. The command installs and verifies the schedules on the configured backup destination. It runs neither maintenance task and refuses to replace conflicting jobs.
+
 These tasks do not make the server maintenance-free. Assign responsibility for OS updates, hardware/storage health, capacity review and periodic recovery drills.
 
 ## Notifications and missing backups
@@ -137,7 +139,7 @@ Complete this checklist with actual observations:
 
 - [ ] PBS and its backup mount survive a planned normal restart with the expected identity and capacity.
 - [ ] Direct management/recovery access works independently of the protected DNS, proxy and SSO services.
-- [ ] The management token is limited to the [protected setup/enrollment steps](access.md#what-goes-where); guest tokens cannot access other guests or administer/prune PBS.
+- [ ] The [management token](access.md#what-goes-where) is used only by protected setup, enrollment and any approved maintenance scheduling. Guest tokens cannot access other guests or administer PBS.
 - [ ] Recovery PEM copies and their passphrase are available outside the protected estate, and an exported copy has been tested.
 - [ ] All intended guests/apps/volumes are covered; exclusions are explicit and database exports are coherent.
 - [ ] The first complete backup succeeded, with the expected encryption and recoverable key copy.

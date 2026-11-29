@@ -54,7 +54,7 @@ def api_get(cfg, path):
 
 
 def api_request(cfg, path, *, resize=None):
-    """Use the trusted Proxmox endpoint for reads and one bound staging resize."""
+    """Use the trusted Proxmox endpoint for reads and one bound disk resize."""
     endpoint = urlparse(cfg["site"]["api_endpoint"])
     if (
         endpoint.scheme != "https"
@@ -267,6 +267,7 @@ def infrastructure(cfg, site, work, operation, expected, *, state_identity=None,
         recording_mount = nfs_mounts.original(cfg, previous_configuration, work)
     staging = None
     staging_growth = None
+    root_growth = None
     if 'job' in cfg['app'].get('backup', {}):
         import backup_staging
         backup_staging.storage(api_get(cfg, '/storage?type=zfspool'), cfg['guest']['storage_id'])
@@ -320,6 +321,17 @@ def infrastructure(cfg, site, work, operation, expected, *, state_identity=None,
         environment,
         log,
     )
+    old_root = ((previous_configuration or {}).get('guest') or {}).get('root_gib')
+    target_root = cfg['guest'].get('root_gib')
+    if existing and not recovery and type(old_root) is int and type(target_root) is int and target_root > old_root:
+        import root_disk
+        require(recording_mount is None and state_identity is not None
+                and cfg['guest']['vmid'] not in cfg['deployment']['protected_guests']
+                and binding(cfg, site) == expected and sha(work/'terraform.tfstate') == original_state,
+                'Grow the exact admitted owned root volume without changing recording mounts')
+        root_growth = root_disk.grow(cfg, work, operation, old_root, target_root,
+                                    lambda path: api_get(cfg, path),
+                                    lambda path, fields: api_request(cfg, path, resize=fields))
     if isinstance(staging, tuple):
         require(state_identity is not None and cfg['guest']['vmid'] not in cfg['deployment']['protected_guests']
                 and binding(cfg, site) == expected and sha(work/'terraform.tfstate') == original_state,
@@ -357,6 +369,7 @@ def infrastructure(cfg, site, work, operation, expected, *, state_identity=None,
         protected_guests=cfg['deployment']['protected_guests'],
         ip_filter_slots=ip_filter_slots(cfg['guest']['interfaces']),
         staging_growth=staging_growth,
+        root_growth=root_growth,
         **({'backup_selection': {**{row['path']: row['backup'] for row in cfg['guest'].get('volumes', {}).values()},
              **({cfg['guest']['recording_mount']['path']: False} if recording_mount is not None else {})}}
            if 'backup' in cfg['app'] else {}),

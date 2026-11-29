@@ -12,7 +12,7 @@ The examples use PBS user `homelab-cd@pbs`, token name `deployment`, protected s
 
 ## Choose the management permissions
 
-The bootstrap procedure below assigns PBS **Admin at `/`** to the dedicated user and its management token. This is broad server administration, including destructive capabilities. It is intended only for the explicitly approved early PBS setup and guest Backup enrollment steps; it is not a backup-only grant. PBS permission-management authority itself can grant wider access, so a source allowlist is not an independent server-enforced security boundary.
+The bootstrap procedure below assigns PBS **Admin at `/`** to the dedicated user and its management token. This is broad server administration, including destructive capabilities. The protected workflow uses it for explicitly approved early PBS setup, guest backup enrollment and optional [server maintenance scheduling](operations.md#configure-server-maintenance). The approved scope is enforced by deployment bindings. A source allowlist is not an independent server-enforced security boundary.
 
 Before creating the identity or token, the installation owner (or their designated security administrator) must approve the specific Admin-at-`/` grant to this automation identity. Record who approved it and its intended use in the private installation notes. If your organisation requires a narrower role matrix, qualify the exact API operations and effective permissions before use; do not weaken checks until deployment works. Ordinary guest tokens receive only their own namespace's backup/restore permissions and never this management credential. See [PBS roles and token permission intersection](https://pbs.proxmox.com/docs/user-management.html#api-token-permissions).
 
@@ -76,7 +76,7 @@ managed Zabbix configuration.
 
 | Input | Storage | Consumer |
 | --- | --- | --- |
-| `PBS_API_TOKEN` | Early setup's selected protected Environment and each enrolled guest's protected Environment | Only the controller workflow steps for **Configure backups** setup and each guest's **Configure backup** enrollment; never a guest file or payload input |
+| `PBS_API_TOKEN` | Early setup's selected protected Environment and each enrolled guest's protected Environment | Controller steps for **Configure backups**, each guest's **Configure backup**, and optional retention and GC scheduling in the early setup Environment |
 | `PBS_FIREWALL_SSH_KEY`, when local PBS policy is selected | Existing protected `homelab-bootstrap` Environment | Only that policy's native host step in the combined early job |
 | `APPLICATION_SSH_KEY` and `PROXMOX_APP_TOKEN` | Existing protected guest job Environments, through explicit deployment bindings | Ordinary guest deployment and its Configure backup phase under that guest's locks; not central schedule setup |
 | PBS endpoint and certificate fingerprint | [Destination configuration](../reference/backup.md#backup-job-destination) | Setup preflight and backup clients |

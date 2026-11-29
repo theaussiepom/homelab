@@ -30,7 +30,10 @@ class InfrastructureNoopTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'actual infrastructure'):
             self.existing_noop(recovery=True, verify_only=True, update=True)
 
-    def existing_noop(self, backup=False, recovery=False, verify_only=False, update=False):
+    def test_resize_is_given_the_owned_backend_before_planning(self):
+        self.existing_noop(root_growth=True)
+
+    def existing_noop(self, backup=False, recovery=False, verify_only=False, update=False, root_growth=False):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg = guest(root)
@@ -54,6 +57,13 @@ class InfrastructureNoopTests(unittest.TestCase):
                 )
             if update:
                 plan['resource_changes'][0]['change']['actions'] = ['update']
+            options = {}
+            disk_before, disk_after = [{'size': 8}], [{'size': 12}]
+            if root_growth:
+                cfg['guest']['root_gib'] = 12
+                options = dict(previous_configuration={'guest': {'root_gib': 8}}, state_identity={})
+                for side in ('before', 'after'):
+                    plan['resource_changes'][0]['change'][side]['disk'] = disk_after
             commands = []
 
             def quiet(args, environment, log):
@@ -74,12 +84,17 @@ class InfrastructureNoopTests(unittest.TestCase):
                 ),
                 patch.object(pve.guest_identity, "pin") as pin,
                 patch('component_generation.sealed_inputs', return_value=(cfg, {})),
+                patch('component_generation.plan_identity'),
                 patch.object(pve.host_devices, 'attach', return_value=False) as attach,
+                patch('root_disk.grow', return_value=(disk_before, disk_after)) as grow,
             ):
                 result = pve.infrastructure(
                     cfg, root / "site", work, operation, {"approved": True, 'input_hashes': {}},
-                    recovery=recovery, verify_only=verify_only,
+                    recovery=recovery, verify_only=verify_only, **options,
                 )
+            self.assertEqual(grow.call_count, int(root_growth))
+            if root_growth:
+                self.assertEqual(grow.call_args.args[:5], (cfg, work, operation, 8, 12))
             self.assertFalse(result["created"])
             self.assertFalse(result["changed"])
             self.assertFalse(any("apply" in command for command in commands))

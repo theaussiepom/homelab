@@ -73,8 +73,7 @@ def run(phase, packet, *, inputs=Path("/var/lib/homelab-inputs/ordinary"), envir
             if component_recovery.enabled():
                 component_recovery.once(attempt.operation/'infrastructure-invocation.json', attempt.marker)
             result=proxmox_guest.infrastructure(cfg,site,attempt.work,attempt.operation,expected,
-                **({'previous_configuration': attempt.previous_configuration}
-                   if 'job' in cfg['app'].get('backup', {}) or 'recording_mount' in cfg['guest'] else {}),
+                previous_configuration=attempt.previous_configuration,
                 **({'state_identity':attempt.custody_identity} if attempt.custody_identity is not None else {}))
             attempt.infrastructure_complete(result)
         else:

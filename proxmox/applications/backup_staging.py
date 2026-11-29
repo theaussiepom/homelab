@@ -192,21 +192,7 @@ def grow(cfg, previous, growth, operation, api_get, resize):
     request = {'disk': disk, 'size': size, 'digest': config_digest}
     write_new(evidence/'request.json', encoded({'volume': row['volume'], 'previous_size': row['size'],
                                                 'request': request}))
-    task = resize(guest_path+'/resize', request)
-    parts = task.split(':') if isinstance(task, str) else []
-    require(len(parts) == 9 and parts[:2] == ['UPID', node] and parts[5:7] == ['resize', str(vmid)],
-            'Missing exact staging resize task; preserve the attempt for reconciliation')
-    write_new(evidence/'task.json', encoded({'upid': task}))
-    deadline = time.monotonic() + 120
-    while True:
-        status = api_get(node_path+'/tasks/'+quote(task, safe='')+'/status')
-        if status.get('status') == 'stopped':
-            write_new(evidence/'result.json', encoded(status))
-            require(status.get('exitstatus') == 'OK', 'Staging resize failed; reconcile the saved attempt')
-            break
-        require(status.get('status') == 'running' and time.monotonic() < deadline,
-                'Staging resize outcome uncertain; reconcile the saved attempt')
-        time.sleep(2)
+    resize_task(node, vmid, evidence, api_get, resize, request, label='Staging')
     after = api_get(config_path)
     expected = dict(before, digest=after.get('digest'))
     expected[disk] = before[disk].replace(',size='+row['size'], ',size='+size)
@@ -219,14 +205,37 @@ def grow(cfg, previous, growth, operation, api_get, resize):
     return slot, proof, drift, after[disk]
 
 
-def backend_mounts(work):
-    """Read only this already-admitted backend's container mount projection."""
+def resize_task(node, vmid, evidence, api_get, resize, request, *, label):
+    """Submit one exact resize and record the bound native task outcome."""
+    node_path = '/nodes/' + quote(node, safe='')
+    task = resize(f'{node_path}/lxc/{vmid}/resize', request)
+    parts = task.split(':') if isinstance(task, str) else []
+    require(len(parts) == 9 and parts[:2] == ['UPID', node] and parts[5:7] == ['resize', str(vmid)],
+            f'Missing exact {label.lower()} resize task; preserve the attempt for reconciliation')
+    write_new(evidence/'task.json', encoded({'upid': task}))
+    deadline = time.monotonic() + 120
+    while True:
+        status = api_get(node_path+'/tasks/'+quote(task, safe='')+'/status')
+        if status.get('status') == 'stopped':
+            write_new(evidence/'result.json', encoded(status))
+            require(status.get('exitstatus') == 'OK', f'{label} resize failed; reconcile the saved attempt')
+            return
+        require(status.get('status') == 'running' and time.monotonic() < deadline,
+                f'{label} resize outcome uncertain; reconcile the saved attempt')
+        time.sleep(2)
+
+
+def backend_guest(work):
+    """Read only this already-admitted backend's container attributes."""
     state = read_json(work/'terraform.tfstate', private=True)
     rows = [row for row in state['resources'] if '.'.join(str(row.get(k, ''))
             for k in ('module', 'type', 'name')) == GUEST_RESOURCE]
     require(len(rows) == 1, 'Preserve one prior managed guest')
-    mounts = rows[0]['instances'][0]['attributes'].get('mount_point') or []
-    return mounts
+    return rows[0]['instances'][0]['attributes']
+
+
+def backend_mounts(work):
+    return backend_guest(work).get('mount_point') or []
 
 
 def applied(cfg, work):
