@@ -7,7 +7,7 @@ from pathlib import Path
 from bootstrap import ROOT
 import nfs_access
 
-FILES = ('backup_capture.py', 'backup_group.py', 'backup_live.py', 'backup_policy.py',
+FILES = ('backup_capture.py', 'backup_group.py', 'backup_live.py', 'backup_mariadb.py', 'backup_policy.py',
          'backup_snapshot.py', 'backup_snapshot_host.py', 'private_io.py')
 HOST = '/usr/local/lib/homelab-backup-file-views'
 

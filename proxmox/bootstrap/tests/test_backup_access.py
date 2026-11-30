@@ -44,6 +44,44 @@ class BackupAccessTests(unittest.TestCase):
                     patch.object(sys, 'argv', ['launcher']), self.assertRaises(SystemExit):
                 exec(compile(launcher, 'launcher', 'exec'), {'__name__':'__main__'})
 
+    def test_frozen_bundle_validates_live_policy_without_checkout_imports(self):
+        subject.bundle(self.root)
+        directory = self.root/'host-bundle/applications'
+        public = 'synthetic public recovery fixture'
+        job = {
+            'destination': {'server':'192.0.2.50', 'port':8007, 'datastore':'recovery',
+                'namespace':'applications', 'fingerprint':':'.join(['ab']*32),
+                'auth_id':'example@pbs!backup', 'backup_id':'guest-123'},
+            'schedule': {'calendar':'daily', 'jitter_seconds':0, 'enabled':False},
+            'limits': {'max_bytes':1048576, 'max_files':100, 'timeout_seconds':60},
+            'secrets': {name:{'type':'file', 'path':'/controller/'+name}
+                for name in ('password','encryption_key')},
+            'capture': {'pause':[], 'database_lock':[], 'influx_tokens':{}, 'file_views':'zfs'},
+            'staging': {'path':'/srv/backup-stage', 'size_bytes':4194304},
+            'transport': {'device':'eth1', 'address':'192.0.2.10'},
+            'group': {'name':'example', 'member':'guest-123'},
+            'recovery_public_key': {'pem':public, 'sha256':hashlib.sha256(public.encode()).hexdigest(),
+                'fingerprint':'a'*64},
+        }
+        program = '''import json, sys
+sys.path.insert(0, sys.argv[1])
+import backup_snapshot_host
+job = json.load(sys.stdin)
+backup_snapshot_host.backup_policy.validate(job)
+job['capture']['database_live'] = {'mariadb': {'schemas': ['example']}}
+backup_snapshot_host.backup_policy.validate(job)
+job['capture']['database_live']['mariadb']['schemas'] = ['mysql']
+try:
+    backup_snapshot_host.backup_policy.validate(job)
+except ValueError:
+    pass
+else:
+    raise AssertionError('Bundled policy accepted a system schema')
+'''
+        result = subprocess.run([sys.executable, '-I', '-B', '-c', program, str(directory)],
+            input=json.dumps(job), text=True, capture_output=True, cwd=self.root, timeout=30)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_shared_transport_selects_only_backup_play_and_backup_secret(self):
         key = self.root/'operator'; key.write_text('not-read-by-fixture')
         known = self.root/'known'; known.touch()
