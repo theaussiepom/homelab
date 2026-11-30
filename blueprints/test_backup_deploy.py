@@ -89,4 +89,25 @@ class BackupDeployTests(unittest.TestCase):
             runpy.run_path(subject.__file__,run_name='__main__')
 
 
+
+    def test_restricted_host_key_is_bound_once_and_never_rotated_or_shared(self):
+        from private_io import write_new
+        root=self.root/'private';root.mkdir(mode=0o700)
+        cfg={'app':{'backup':{'job':{'capture':{'file_views':'zfs'}}}},
+             'paths':{'host_backup_key':str(root/'host-key'),'private_key':'/private/other'},
+             'ssh_public_keys':['ssh-ed25519 app-fixture']}
+        packets={'one':{'files':{'site.json':json.dumps(cfg)}}}
+        with patch.object(subject.component_packet,'lower_plan',return_value=packets), \
+                patch('credentials.public_key',return_value='ssh-ed25519 host-fixture'):
+            subject.bind_file_view_keys(self.plan,{'PROXMOX_BACKUP_SSH_KEY':'synthetic-host-key\n'})
+            key=root/'host-key';before=(key.stat().st_ino,key.read_bytes())
+            subject.bind_file_view_keys(self.plan,{'PROXMOX_BACKUP_SSH_KEY':'synthetic-host-key\n'})
+            self.assertEqual((key.stat().st_ino,key.read_bytes()),before)
+            with self.assertRaisesRegex(ValueError,'rotation'):
+                subject.bind_file_view_keys(self.plan,{'PROXMOX_BACKUP_SSH_KEY':'different-key'})
+            cfg['ssh_public_keys'].append('ssh-ed25519 host-fixture')
+            packets['one']['files']['site.json']=json.dumps(cfg)
+            with self.assertRaisesRegex(ValueError,'separate'):
+                subject.bind_file_view_keys(self.plan,{'PROXMOX_BACKUP_SSH_KEY':'synthetic-host-key'})
+
 if __name__=='__main__':unittest.main()

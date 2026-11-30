@@ -148,3 +148,49 @@ class ControllerTests(unittest.TestCase):
         try:
             with self.assertRaises(ValueError): controller.Exchange({'one': peer}, 'a'*32, time.monotonic()+2).transfer(stage='prepared')
         finally: controller.reap({'one': peer}, success=False, deadline=time.monotonic()+1)
+
+
+    def test_live_dispatch_limits_single_members_and_drops_other_consumers(self):
+        import backup_live_controller
+        self.group.update(dependencies={'one':['two'],'two':[]},file_pairs={'vault':{
+            'method':'bitwarden-attachments','database':'vault','consumer':'one','producer':'two','producer_app':'db'}})
+        self.path.write_bytes(encoded(self.value))
+        for cfg in self.cfg.values():
+            cfg['app']['backup']['job']['capture'].update(file_views='zfs',pause=[])
+            cfg['app']['backup']['applications']['app']['live_capture']={'method':'files'}
+        with patch.object(backup_live_controller,'run') as live:
+            result=controller.run(self.path,admission=self.admission)
+            self.assertEqual(result['status'],'passed')
+            self.assertEqual(live.call_args.args[0],self.group)
+            with self.assertRaisesRegex(ValueError,'external database'):
+                controller.run(self.path,admission=self.admission,member='one')
+            controller.run(self.path,admission=self.admission,member='two')
+            selected=live.call_args.args[0]
+            self.assertEqual(set(selected['members']),{'two'})
+            self.assertEqual(selected['dependencies'],{'two':[]})
+            self.assertNotIn('file_pairs',selected)
+            self.cfg['one']['app']['backup']['job']['capture'].pop('file_views')
+            live.reset_mock()
+            with self.assertRaisesRegex(ValueError,'complete live'):
+                controller.run(self.path,admission=self.admission)
+            live.assert_not_called()
+
+    def test_silent_live_peer_is_interruptible_and_capture_carries_file_indexes(self):
+        import threading
+        stop=threading.Event()
+        peer=subprocess.Popen([sys.executable,'-c','import sys;sys.stdin.read()'],stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE,start_new_session=True,bufsize=0)
+        alarm=threading.Timer(.4,stop.set);alarm.start()
+        try:
+            with self.assertRaises(InterruptedError):
+                controller.Exchange({'one':peer},'a'*32,time.monotonic()+5,cancel=stop).transfer(stage='prepared')
+        finally:
+            alarm.join();controller.reap({'one':peer},success=False,deadline=time.monotonic()+1)
+        row={'stage':'captured','generation':'a'*32,'member':'one','data_manifest_sha256':'b'*64,'file_pairs':{}}
+        code='import sys;sys.stdout.write(sys.argv[1]);sys.stdout.flush()'
+        peer=subprocess.Popen([sys.executable,'-c',code,json.dumps(row)+'\n'],stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE,start_new_session=True,bufsize=0)
+        try:
+            received=controller.Exchange({'one':peer},'a'*32,time.monotonic()+5,cancel=threading.Event()).transfer(stage='captured')
+            self.assertEqual(received,{'one':row})
+        finally:controller.reap({'one':peer},success=True,deadline=time.monotonic()+1)

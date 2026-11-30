@@ -51,7 +51,7 @@ class ScheduleTests(unittest.TestCase):
             with self.assertRaises(ValueError):subject.units(self.value,self.directory,1000,path)
         with self.assertRaisesRegex(ValueError,'versioned'):subject.units(self.value,'/source/applications',1000,'/home/runner')
 
-    def installation(self, changes=None, status=None, source_error=None):
+    def installation(self, changes=None, status=None, source_error=None, timer_status=None):
         spec = self.render
         files={spec['group_path']:json.dumps(self.value).encode(),spec['owner_path']:json.dumps(spec['owner']).encode(),
             spec['unit_directory']+'/'+spec['name']+'.service':spec['service'].encode(),
@@ -59,7 +59,7 @@ class ScheduleTests(unittest.TestCase):
         files.update(changes or {})
         def show(unit,keys,**kwargs):
             self.assertEqual(kwargs['scope'],'user');self.assertEqual(kwargs['environment'],self.actor['environment'])
-            if keys == ['ActiveState','UnitFileState']:return status or {'ActiveState':'active','UnitFileState':'enabled'}
+            if keys == ['ActiveState','UnitFileState']:return timer_status or status or {'ActiveState':'active','UnitFileState':'enabled'}
             return status or {'LoadState':'loaded','FragmentPath':spec['unit_directory']+'/'+unit,'DropInPaths':'','NeedDaemonReload':'no'}
         with patch.object(subject.backup_user,'verify',return_value=self.actor), \
                 patch('deployment_inputs.source_hash',return_value='b'*64), \
@@ -81,6 +81,22 @@ class ScheduleTests(unittest.TestCase):
                 {'ActiveState':'inactive','UnitFileState':'disabled'}]:
             with self.assertRaises(ValueError):self.installation(status=status)
         with self.assertRaisesRegex(ValueError,'hash changed'):self.installation(source_error=ValueError('hash changed'))
+
+    def test_paused_schedule_requires_disabled_inactive_timer_without_changing_unit_bytes(self):
+        self.value['schedule']['enabled'] = False
+        paused = subject.units(self.value,self.directory,1000,'/home/runner')
+        self.assertEqual(paused['service'],self.render['service'])
+        self.assertEqual(paused['timer'],self.render['timer'])
+        self.render = paused
+        self.installation(timer_status={'ActiveState':'inactive','UnitFileState':'disabled'})
+        for state in [{'ActiveState':'active','UnitFileState':'enabled'},
+                      {'ActiveState':'inactive','UnitFileState':'enabled'},
+                      {'ActiveState':'failed','UnitFileState':'disabled'}]:
+            with self.subTest(state=state),self.assertRaises(ValueError):
+                self.installation(timer_status=state)
+        for value in (None,0,1,'false',[],{}):
+            self.value['schedule']['enabled']=value
+            with self.subTest(value=value),self.assertRaises(ValueError):subject.schedule(self.value)
 
     def test_ancestor_root_is_allowed_but_bundle_files_must_belong_to_selected_actor(self):
         path=Path('/source/file');info=type('Info',(),{'st_uid':1000,'st_mode':stat.S_IFREG|0o444,'st_nlink':1})()
@@ -115,9 +131,15 @@ class InstallerTests(unittest.TestCase):
         self.assertIs(self.block['become'],False);self.assertEqual(self.block['delegate_to'],'localhost')
         self.assertEqual(self.block['environment'],'{{ backup_controller.environment }}')
         for row in self.tasks.values():self.assertNotIn('become',row)
-        unit=self.tasks['Enable the declared schedule without running a backup during CD']['ansible.builtin.systemd_service']
-        self.assertEqual(unit['scope'],'user');self.assertEqual(unit['state'],'started')
+        unit=self.tasks['Apply the declared schedule without running or stopping a backup during CD']['ansible.builtin.systemd_service']
+        self.assertEqual(unit['scope'],'user')
         self.assertEqual(unit['name'],'{{ backup_controller.name }}.timer')
+        from ansible.template import Templar,trust_as_template
+        for declaration,enabled,state in [({},True,'started'),({'enabled':True},True,'started'),
+                                         ({'enabled':False},False,'stopped')]:
+            templar=Templar(variables={'backup_controller':{'configuration':{'schedule':declaration}}})
+            self.assertEqual(templar.template(trust_as_template(unit['enabled'])),enabled)
+            self.assertEqual(templar.template(trust_as_template(unit['state'])),state)
         self.assertTrue(unit['enabled']);self.assertTrue(unit['daemon_reload'])
         loaded=self.tasks['Verify existing user units before changing declarations']['ansible.builtin.command']['argv']
         self.assertIn('--property=DropInPaths',loaded);self.assertIn('--user',loaded)

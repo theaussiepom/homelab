@@ -14,6 +14,31 @@ import backup_setup
 from private_io import require, digest, encoded
 
 
+def bind_file_view_keys(plan, environment):
+    """Only shared backup CD receives the separate restricted host-key Secret."""
+    import credentials
+    from private_io import private_directory, regular, write_new
+    cfgs = [json.loads(packet['files']['site.json']) for packet in component_packet.lower_plan(plan).values()]
+    selected = [cfg for cfg in cfgs if cfg['app'].get('backup', {}).get('job', {}).get('capture', {}).get('file_views') == 'zfs']
+    if not selected:
+        return
+    key = environment.get('PROXMOX_BACKUP_SSH_KEY', '').rstrip('\n')
+    paths = {Path(cfg['paths']['host_backup_key']) for cfg in selected}
+    # The existing runner path is bootstrapped; CD may restore its same private
+    # identity from the protected Secret, never rotate or create a directory.
+    for path in sorted(paths):
+        private_directory(path.parent)
+        public = credentials.public_key(key, path.parent)
+        require(all(public not in cfg['ssh_public_keys'] and path != Path(cfg['paths']['private_key'])
+                    for cfg in selected), 'Keep file-view and application SSH identities separate')
+        if path.exists() or path.is_symlink():
+            require(regular(path, private=True).decode().rstrip('\n') == key,
+                    'Preserve the existing restricted file-view key; no implicit rotation')
+    for path in sorted(paths):
+        if not path.exists():
+            write_new(path, (key+'\n').encode())
+
+
 def descriptor(plan):
     plan.check()
     selected = plan.resolved.get('backup', {})
@@ -49,6 +74,7 @@ def run(stack, site, disabled, *, environment=os.environ):
             'Only protected main CD may maintain the backup schedule')
     plan = compiler.resolve_plan(stack, compiler.site_path(site), compiler.parse_disabled(disabled), admit=True)
     value = descriptor(plan)
+    bind_file_view_keys(plan, environment)
     return backup_setup.install(value['schedule'], destination=value['destination'],
         datastore_path=value['datastore_path'], token=environment.get('PBS_API_TOKEN', ''),
         monitoring_token_file=value.get('monitoring_token_file'),

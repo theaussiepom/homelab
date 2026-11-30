@@ -116,4 +116,12 @@ class CaptureTests(unittest.TestCase):
         with self.assertRaises(ValueError): capture.database({'type': 'shell'}, Path('/stage'))
 
 
+
+    def test_live_persistence_control_does_not_authorize_a_pause(self):
+        value=operational();value['job']['capture'].update(pause=[],file_views='zfs')
+        app=value['applications']['app'];app.update(adapter='mqtt',live_capture={'method':'mosquitto'})
+        result=capture.recipes(value)
+        self.assertEqual(result['pause'],[])
+        self.assertEqual([row['app'] for row in result['controls']],['app'])
+
 if __name__ == '__main__': unittest.main()

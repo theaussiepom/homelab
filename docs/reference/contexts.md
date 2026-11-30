@@ -23,7 +23,7 @@ A context selects a Proxmox LXC provider and the trust, credentials and paths it
 | <a id="context-dns-servers"></a>`dns_servers` | Required nonempty endpoint-reference list | Resolved DNS TCP/UDP port 53 with IPv4 addresses |
 | <a id="context-runtime-dns-servers"></a>`runtime_dns_servers` | Optional nonempty endpoint-reference list | Container DNS and narrow TCP/UDP 53 grants; omitted preserves host DNS inheritance. See [application runtime DNS](#application-runtime-dns). |
 | <a id="context-capabilities"></a>`capabilities ` | Optional named map, {} | Named restricted host capabilities, exact fields below |
-| <a id="context-capability-type"></a>`capabilities.<id>.type ` | Required `serial-device` or `nfs-attachment` | Explicit restricted capability; no discovery |
+| <a id="context-capability-type"></a>`capabilities.<id>.type ` | Required `serial-device`, `nfs-attachment` or `backup-file-views` | Explicit restricted capability; no discovery |
 | <a id="context-capability-ssh-private-key"></a>`capabilities.<id>.ssh_private_key ` | Required source ID | Protected key used by the selected capability |
 | <a id="context-capability-known-hosts"></a>`capabilities.<id>.known_hosts ` | Required absolute path | Selects the SSH trust file used for this capability |
 | <a id="context-timezone"></a>`timezone` | Optional string | Default `Etc/UTC`; 1–128 characters, slash-separated `[A-Za-z0-9_+-]+` parts |
@@ -33,6 +33,8 @@ A context selects a Proxmox LXC provider and the trust, credentials and paths it
 A [guest can override its DNS servers, SSH public keys and timezone](guests.md#guest-dns-servers), but those overrides do not change its provider ownership. Continuing a retained installation requires the previous API endpoint, node, VMID and hostname. Pointing an existing ID at another context does not import or replace it. Runtime checks continue to enforce protected IDs, permanent locks and HOLDs.
 
 A selected NFS `host_bind` requires exactly one context capability of type `nfs-attachment`, with a file-backed `ssh_private_key` and its own pinned `known_hosts`. Bootstrap provisions the separate key and restricted helper as described in [NFS attachment setup](../../proxmox/bootstrap/NFS-ATTACHMENT.md). `component.nfs-attachment-capability` refuses missing or ambiguous selection. This capability has no VMID allowlist; normal guest ownership and protected-ID checks still apply.
+
+A selected live backup job requires exactly one `backup-file-views` capability with a separate file-backed host key and pinned trust. It permits only enrolled, operation-owned file views. See [live backup fields](live-backup.md#job-selection-and-host-capability) and [root capability setup](../../proxmox/bootstrap/BACKUP-FILE-VIEWS.md).
 
 ## First installation
 

@@ -207,5 +207,15 @@ class StaticInputTests(unittest.TestCase):
         self.assertFalse(self.inputs.exists())
 
 
+
+    def test_file_view_identity_and_pinned_trust_are_part_of_static_custody(self):
+        cfg,site=self.prepare()
+        cfg['app']['backup']={'job':{'capture':{'file_views':'zfs'}}}
+        for field in ('host_backup_key','host_backup_known_hosts'):
+            path=self.root/field;write_new(path,field.encode());cfg['paths'][field]=str(path)
+        with patch.object(inputs,'inspect',return_value={}):binding=inputs.binding(cfg,site)
+        for field in ('host_backup_key','host_backup_known_hosts'):
+            path=Path(cfg['paths'][field]);self.assertEqual(binding['input_hashes'][str(path)],sha(path))
+
 if __name__ == '__main__':
     unittest.main()

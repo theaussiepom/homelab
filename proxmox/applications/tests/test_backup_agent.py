@@ -89,4 +89,12 @@ class BackupAgentTests(unittest.TestCase):
             self.assertNotIn('PRIVATE_SENTINEL', str(caught.exception))
 
 
+
+    def test_deployed_live_inventory_rejects_an_unknown_capture_method(self):
+        cfg=fixture();app=cfg['app']['backup']['applications']['app']
+        app['live_capture']={'method':'files'}
+        backup_agent.configuration(cfg)
+        app['live_capture']['method']='shell'
+        with self.assertRaises(ValueError):backup_agent.configuration(cfg)
+
 if __name__ == '__main__': unittest.main()

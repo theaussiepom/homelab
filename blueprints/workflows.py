@@ -249,26 +249,27 @@ def models(stack, *, site_source, disabled=None):
     action_revision = '@' + framework['revision']
     names = list(dict.fromkeys(name for guest in graph['guests'].values()
                                for name in guest['workflow_secrets']))
-    if 'backup' in graph and 'PBS_API_TOKEN' not in names:
-        names.append('PBS_API_TOKEN')
+    for name in graph.get('backup', {}).get('workflow_secrets', []):
+        if name not in names:
+            names.append(name)
     deploy = {'name': 'Deployment', 'on': workflow_call(names), 'permissions': {'contents': 'read'},
               'jobs': {'selection': selection_job(recipe, graph)}}
     result = {'deploy.yml': deploy}
     if 'backup' in graph:
         condition = PRIVATE_MAIN + " && !failure() && !cancelled() && needs.selection.result == 'success'"
         backup_name = graph['backup']['name']
+        backup_secrets = {name: '${{ secrets.'+name+' }}' for name in graph['backup']['workflow_secrets']}
         deploy['jobs']['_backup'] = {'name':backup_name,'needs':graph['backup']['needs'],'if':condition,
             'uses':'./.github/workflows/backup.yml','with':arguments(),
-            'secrets':{'PBS_API_TOKEN':'${{ secrets.PBS_API_TOKEN }}'}}
+            'secrets':backup_secrets}
         job = {'name':backup_name,'if':PRIVATE_MAIN,'environment':'backup','runs-on':'${{ fromJSON(inputs.runner_labels) }}',
             'timeout-minutes':45,'env':copy.deepcopy(recipe['env']),
             'steps':[{'name':'Setup','uses':action_source+'guest-setup'+action_revision},
-                {'name':'Backup setup','env':{'DISABLED':'${{ inputs.disabled }}',
-                    'PBS_API_TOKEN':'${{ secrets.PBS_API_TOKEN }}'},
+                {'name':'Backup setup','env':{'DISABLED':'${{ inputs.disabled }}', **backup_secrets},
                  'run':'"$HOMELAB_CONFIG_PYTHON" framework-source/blueprints/backup_deploy.py --stack stack-source --site-root . --disabled "$DISABLED"'}]}
         result['backup.yml'] = {'name':backup_name,'on':workflow_call(['PBS_API_TOKEN']),
             'permissions':{'contents':'read'},'defaults':copy.deepcopy(defaults),'jobs':{'deploy':job}}
-        result['backup.yml']['on']['workflow_call']['secrets'] = {'PBS_API_TOKEN': {'required': True}}
+        result['backup.yml']['on']['workflow_call']['secrets'] = {name: {'required': True} for name in backup_secrets}
     for guest, metadata in graph['guests'].items():
         owner = guest
         guest_name = label(metadata['name'])

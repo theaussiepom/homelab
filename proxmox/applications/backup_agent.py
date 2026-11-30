@@ -23,7 +23,7 @@ def configuration(cfg):
     require(isinstance(value['applications'], dict) and set(value['applications']) == set(expected),
             'Classify every selected application exactly once')
     for name, app in value['applications'].items():
-        require(isinstance(app, dict) and set(app) - {'producer'} == {
+        require(isinstance(app, dict) and set(app) - {'producer', 'live_capture'} == {
             'adapter', 'storage', 'configuration', 'runtime_files', 'databases'}
             and app['adapter'] == expected[name], 'Preserve PBS application ownership')
         require(isinstance(app['runtime_files'], list), 'Use the owned PBS runtime file inventory')
@@ -54,6 +54,9 @@ def configuration(cfg):
             require(isinstance(row, dict) and set(row) == {'connection', 'type', 'target'}
                     and row['type'] in ('postgresql', 'mariadb', 'influxdb')
                     and isinstance(row['target'], dict), 'Preserve related database recovery bindings')
+        if 'live_capture' in app:
+            import backup_live
+            backup_live.paths(app)
     for rows in [value['configuration'], *[row['configuration'] for row in value['applications'].values()]]:
         require(isinstance(rows, dict), 'Use named PBS configuration paths')
         for row in rows.values():

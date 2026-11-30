@@ -29,8 +29,9 @@ def child(parent, name):
         os.close(fd)
 
 
-def inventory(parent, name):
+def inventory(parent, name, *, limit=LIMIT):
     """Snapshot a named generated subtree; refuse links, mounts and special files."""
+    require(type(limit) is int and 1 <= limit <= 1000000, 'Bound the generated cleanup file count')
     result = {}
     def visit(fd, leaf, relative):
         info = os.stat(leaf, dir_fd=fd, follow_symlinks=False)
@@ -38,7 +39,7 @@ def inventory(parent, name):
                 and (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode) and info.st_nlink == 1),
                 'Preserve unexpected cleanup file ownership or type')
         result[relative] = identity(info)
-        require(len(result) <= LIMIT, 'Bound one cleanup inventory')
+        require(len(result) <= limit, 'Bound one cleanup inventory')
         if stat.S_ISDIR(info.st_mode):
             with child(fd, leaf) as nested:
                 for entry in sorted(os.listdir(nested)):
@@ -48,9 +49,10 @@ def inventory(parent, name):
     return result
 
 
-def remove(parent, entries):
+def remove(parent, entries, *, limit=LIMIT):
     """Retry only the sealed inventory, checking surviving identities before unlink."""
-    require(isinstance(entries, dict) and 0 < len(entries) <= LIMIT,
+    require(type(limit) is int and 1 <= limit <= 1000000
+            and isinstance(entries, dict) and 0 < len(entries) <= limit,
             'Require a bounded cleanup inventory')
     for name, expected in entries.items():
         require(isinstance(name, str) and name == str(Path(name)) and not name.startswith('/')
@@ -61,7 +63,7 @@ def remove(parent, entries):
     roots = {name.split('/')[0] for name in entries}
     for name in roots:
         try:
-            actual = inventory(parent, name)
+            actual = inventory(parent, name, limit=limit)
         except FileNotFoundError:
             continue
         require(all(entries.get(path) == value for path, value in actual.items()),

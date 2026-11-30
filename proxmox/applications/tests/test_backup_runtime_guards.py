@@ -138,7 +138,8 @@ class RuntimeGuardTests(unittest.TestCase):
 
     def test_controls_staging_and_readonly_preimage_contract(self):
         path=self.tmp/'compose.yml';path.write_text('synthetic controls')
-        recipes={'pause':[{'file':str(path)}]}
+        # Live flush/copy controls are pinned too, even when pause is empty.
+        recipes={'pause':[], 'controls':[{'file':str(path)}]}
         worker.controls(recipes,{str(path):sha(path)})
         for selected in ({},{str(path):'wrong'}):
             with self.assertRaises(ValueError):worker.controls(recipes,selected)

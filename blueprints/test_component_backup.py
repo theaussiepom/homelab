@@ -47,6 +47,14 @@ def fixture():
 
 
 class BackupUnits(unittest.TestCase):
+    def test_live_profile_remains_preparation_only_with_null_root_selection(self):
+        resolver=fixture()
+        resolver.library['app_profiles']['example']['backup']['live_capture']={'method':'files'}
+        backup.bind(resolver)
+        for guest in resolver.guests.values():
+            self.assertNotIn('job',guest['backup'])
+            self.assertTrue(all('live_capture' not in app for app in guest['backup']['applications'].values()))
+
     def test_external_recordings_require_scrypted_nvr_and_an_exact_host_bind(self):
         def scrypted_fixture():
             r = fixture()

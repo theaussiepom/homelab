@@ -8,7 +8,7 @@ import copy
 import re
 from pathlib import PurePosixPath
 
-from component_errors import at, checked
+from component_errors import ComponentError, at, checked
 from component_sources import closed, identifier, named, require
 import component_types as types
 import component_backup_job
@@ -16,6 +16,7 @@ import component_backup_key
 import component_backup_management
 import monitoring_paths
 import component_native
+import backup_live
 
 SCHEMA = 'homelab-pbs-coverage-v1'
 PHASE = 'pbs-agent'
@@ -54,7 +55,7 @@ def dataset(value):
 
 def application(value, storage, *, adapter=None):
     """Every declared storage role has exactly one explicit disposition."""
-    closed(value, ('include', 'exclude'), ('configuration',))
+    closed(value, ('include', 'exclude'), ('configuration', 'live_capture'))
     includes, excludes = named(value['include']), named(value['exclude'])
     require(not set(includes) & set(excludes) and set(includes) | set(excludes) == set(storage),
             'component.backup-coverage')
@@ -62,6 +63,12 @@ def application(value, storage, *, adapter=None):
         checked(dataset, row, 'include', role)
     require(all(row in EXCLUSIONS for row in excludes.values()),
             'component.backup-exclusion')
+    if 'live_capture' in value:
+        with at('live_capture'):
+            try:
+                backup_live.profile(value['live_capture'], storage, adapter)
+            except ValueError:
+                raise ComponentError('component.backup-live-capture') from None
     for role, reason in excludes.items():
         if reason == 'external-recordings':
             require(adapter == 'scrypted' and role == 'recordings'
@@ -150,6 +157,8 @@ def bind(resolver):
                         for leaf in app.get('runtime_files', {}).get('files', [])]
                         + [row['destination'] for row in app.get('sidecar_files', {}).values()],
                     'databases': []}
+                if 'live_capture' in rule and (resolver.site['backup'] or {}).get('job', {}).get('capture', {}).get('file_views') == 'zfs':
+                    record['live_capture'] = copy.deepcopy(rule['live_capture'])
                 if 'project' in app['identity']:
                     project = guest['compose_projects'][app['identity']['project']]
                     record['runtime_files'].append('/opt/homelab-app/' + project['file'])

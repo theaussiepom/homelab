@@ -345,6 +345,10 @@ On 26 October 2026 the physical deployment guest also passed NAS mount/copy read
 
 For a host policy already managed by HomeLab, use the separate [host firewall CD guide](HOST-FIREWALL.md). It owns node TCP allowances and explicit cluster options with its own imported OpenTofu state; ordinary application credentials and guest policies are unchanged. Importing the existing configuration is a separate initial operation, outside normal deployments.
 
+## Restricted backup file views
+
+[Set up the dedicated backup capability](BACKUP-FILE-VIEWS.md) through `bootstrap backup-access`. It installs the root forced command and separate runner key for selected-file snapshots; it does not capture data or change the schedule.
+
 ## Restricted NFS attachment
 
 [Set up the dedicated NFS capability](NFS-ATTACHMENT.md) through `bootstrap nfs-access`. Bootstrap owns its separate Ed25519 key, forced host helper, pinned trust and protected Environment secret. Ordinary guest Infrastructure attaches configured NFS binds before the saved provider plan; bootstrap does not attach application storage.

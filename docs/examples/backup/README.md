@@ -110,3 +110,44 @@ PY_LIMITS
 ```
 
 The last line must match the printed text above. To test refusal, edit a disposable copy: adding `timeout_seconds` under a guest's `backup.limits` fails with `component.fields`. Setting `guests.resolver.backup.limits.max_bytes` to `268435457` exceeds one quarter of its 1 GiB staging volume and fails with `component.backup-staging-volume`. Exactly `268435456` is accepted. A changed effective limit in a real installation needs an enabled deployment and [its own successful Configure backup step](../../backup/configure.md#size-each-client-and-review-later-changes); compilation performs neither.
+
+## Live file capture
+
+[live-site.yaml](live-site.yaml) is a complete alternative to `site.yaml`, using
+the same `stack.json`, `images.json` and public fixture key. It selects the
+profile's `files` method, a separate `backup-file-views` host capability, no
+application pauses and a disabled schedule. The absent private paths are
+intentional: this example is for offline compilation, never deployment.
+
+Use the locked interpreter and repository-root starting directory from
+[Compile and inspect](#compile-and-inspect). This command reads only public
+source and writes a packet into a new temporary directory:
+
+<!-- example: backup-live-complete-compile -->
+```sh
+FRAMEWORK=$(pwd -P)
+PBS_LIVE_WORK=$(mktemp -d)
+python3 "$FRAMEWORK/blueprints/compile.py" \
+  --stack "$FRAMEWORK/docs/examples/backup" \
+  --site "$FRAMEWORK/docs/examples/backup/live-site.yaml" \
+  --guest resolver --output "$PBS_LIVE_WORK/resolver.json"
+python3 - "$PBS_LIVE_WORK/resolver.json" <<'PY_LIVE'
+import json, sys
+packet = json.load(open(sys.argv[1]))
+cfg = json.loads(packet['files']['site.json'])
+job = cfg['app']['backup']['job']
+assert job['capture']['file_views'] == 'zfs'
+assert job['capture']['pause'] == []
+assert job['schedule']['enabled'] is False
+assert cfg['paths']['host_backup_key'] == '/never-read/backup-host-key'
+print('Live file capture selected; schedule disabled; no target contacted')
+PY_LIVE
+```
+
+Removing the capability or adding a second `backup-file-views` capability
+fails packet generation with `component.backup-file-view-capability`. Using
+the ordinary application SSH source for the capability fails the same check.
+Unknown profile methods or path escapes fail profile validation with
+`component.backup-live-capture`. The original `site.yaml` omits `file_views`
+and retains its old explicit pause contract even though the library declares
+a live capability. See [live capture fields and prerequisites](../../reference/live-backup.md).

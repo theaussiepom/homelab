@@ -61,7 +61,7 @@ def member(value):
 
 def configuration(value):
     """Validate the finite physical membership allowlist before custody admission."""
-    require(isinstance(value, dict) and set(value) == {'name', 'members'}
+    require(isinstance(value, dict) and {'name', 'members'} <= set(value) <= {'name', 'members', 'dependencies', 'file_pairs'}
             and identifier(value['name']) and isinstance(value['members'], dict)
             and 0 < len(value['members']) <= 64, 'Bind the closed backup group')
     scopes = set()
@@ -81,7 +81,48 @@ def configuration(value):
         scope = (row['state_root'], row['vmid'])
         require(scope not in scopes, 'Backup members cannot share a custody directory')
         scopes.add(scope)
+    if 'dependencies' in value:
+        graph = value['dependencies']
+        require(isinstance(graph, dict) and set(graph) == set(value['members']),
+                'Bind every live recovery dependency')
+        for name, rows in graph.items():
+            require(isinstance(rows, list) and all(isinstance(item, str) for item in rows)
+                    and rows == sorted(set(rows)) and set(rows) <= set(graph) and name not in rows,
+                    'Use unique declared database members as recovery dependencies')
+        remaining = set(graph); done = set()
+        while remaining:
+            ready = {name for name in remaining if set(graph[name]) <= done}
+            require(ready, 'Recovery database dependencies must be acyclic')
+            done.update(ready); remaining.difference_update(ready)
+    if 'file_pairs' in value:
+        require('dependencies' in value and isinstance(value['file_pairs'], dict)
+                and 0 < len(value['file_pairs']) <= 64, 'Bind finite application/database file pairs')
+        for app, row in value['file_pairs'].items():
+            require(identifier(app) and isinstance(row, dict) and set(row) == {
+                'method','database','consumer','producer','producer_app'}
+                and row['method'] in ('bitwarden-attachments','authentik-files')
+                and isinstance(row['database'], str) and re.fullmatch('[A-Za-z0-9_]{1,64}', row['database'])
+                and identifier(row['producer_app']) and row['consumer'] in value['members']
+                and row['producer'] in value['members']
+                and row['producer'] != row['consumer']
+                and row['producer'] in value['dependencies'][row['consumer']]
+                and all(value['members'][row['producer']][field] == value['members'][row['consumer']][field]
+                        for field in ('node','api_address','api_port')),
+                'Derive each file pair from its actual owning database dependency')
     return value
+
+
+def required_members(group, member):
+    """Return this member and its transitive declared database dependencies."""
+    configuration(group)
+    require('dependencies' in group and member in group['members'],
+            'Use a declared live recovery member')
+    selected = {member}; pending = [member]
+    while pending:
+        for name in group['dependencies'][pending.pop()]:
+            if name not in selected:
+                selected.add(name); pending.append(name)
+    return selected
 
 
 def message(stream, timeout=None):
@@ -144,12 +185,32 @@ def recovery_set(group, generation, stamp, captures, destinations):
         'coordinated_window': True, 'distributed_database_transaction': False}
 
 
-def received_set(group, generation, stamp, value):
+def live_set(group, member, generation, stamp, captures, destinations):
+    """A guest's archive binds only itself and successful required database exports.
+
+    This records ordering and locations, not a cross-guest atomic transaction or
+    proof of application-level relationships. Those checks belong to the capture.
+    """
+    selected = required_members(group, member)
+    require(set(captures) == selected and set(destinations) == selected,
+            'Require this member and every accepted database dependency')
+    subset = {'name': group['name'], 'members': {name: group['members'][name] for name in sorted(selected)}}
+    result = recovery_set(subset, generation, stamp, captures, destinations)
+    return {**result, 'schema': 'homelab-pbs-recovery-set-v2', 'member': member,
+            'dependencies': {name: group['dependencies'][name] for name in sorted(selected)},
+            **({'file_pairs': {app: row for app, row in group['file_pairs'].items()
+                              if row['consumer'] in selected}} if 'file_pairs' in group else {}),
+            'coordinated_window': False, 'database_dependencies_captured_first': True}
+
+
+def received_set(group, generation, stamp, value, *, member=None):
     """Re-derive and compare the complete recovery set, refusing foreign fields."""
     require(isinstance(value, dict) and isinstance(value.get('members'), dict), 'Use the complete recovery set')
-    expected = recovery_set(group, generation, stamp,
-        {key: row.get('data_manifest_sha256') for key, row in value['members'].items()},
-        {key: {field: row.get(field) for field in ('server', 'port', 'datastore', 'namespace')}
-            for key, row in value['members'].items()})
+    require(all(isinstance(row, dict) for row in value['members'].values()), 'Use named recovery members')
+    captures = {key: row.get('data_manifest_sha256') for key, row in value['members'].items()}
+    destinations = {key: {field: row.get(field) for field in ('server', 'port', 'datastore', 'namespace')}
+                    for key, row in value['members'].items()}
+    expected = (live_set(group, member, generation, stamp, captures, destinations)
+                if 'dependencies' in group else recovery_set(group, generation, stamp, captures, destinations))
     require(value == expected, 'Refuse a partial, foreign or rewritten recovery set')
     return value

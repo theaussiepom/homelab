@@ -93,3 +93,7 @@ The managed native client key uses `--kdf none` so scheduled jobs do not need a 
 Before [configuring backups](configure.md), confirm the user/token exist, their effective permissions match the approved role, and GitHub shows the secret in every reviewed setup/enrolled-guest Environment. Keep recovery access to PBS independent of this one CI token. Remove temporary transfer copies only after successful protected authentication has proved the stored value works; do not delete the independent recovery material.
 
 Later token replacement is deliberate: establish the replacement, update the required Environment secrets, verify them through the protected setup/enrollment steps, then revoke the old token under the operator's change procedure. Changing this management token does not require changing client encryption keys or rewriting backup history.
+
+## Live file-view capability
+
+Live capture uses a separate root forced-command identity installed by [backup capability bootstrap](../../proxmox/bootstrap/BACKUP-FILE-VIEWS.md). `PROXMOX_BACKUP_SSH_KEY` belongs only in the shared Configure backups Environment. CD verifies the retained runner key or restores the same bytes at its bootstrapped path; it does not rotate the key or grant arbitrary host commands. Application guests receive no copy of this key. The [context capability](../reference/live-backup.md#job-selection-and-host-capability) selects its file-backed source and pinned host trust.
