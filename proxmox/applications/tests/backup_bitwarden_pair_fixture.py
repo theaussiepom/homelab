@@ -67,7 +67,8 @@ def main():
         metadata=json.dumps({attachment:{'Size':'23','Validated':True,'FileName':'encrypted-test',
                                          'Key':'synthetic-only','TempMetadata':None}})
         sql("CREATE DATABASE vault; CREATE TABLE vault.Cipher(Id CHAR(36) PRIMARY KEY, Attachments LONGTEXT, Data LONGTEXT) ENGINE=InnoDB; "
-            "INSERT INTO vault.Cipher VALUES ('"+cipher+"',CONVERT(0x"+metadata.encode().hex()+" USING utf8mb4),'apostrophe '' and unicode é');")
+            "INSERT INTO vault.Cipher VALUES ('"+cipher+"',CONVERT(0x"+metadata.encode().hex()+" USING utf8mb4),'apostrophe '' and unicode é'),"
+            "('e678e3df-4ffd-4119-bbb5-668bc527192a',NULL,'second native dump tuple');")
         run(['docker','exec',cid,'python3','/source/backup_mariadb.py','--target','/capture',
              '--datadir','/var/lib/mysql','--schema','vault','--timeout','60'],timeout=90)
         with tempfile.TemporaryDirectory(prefix='attachment-pair-fixture-') as temporary:
@@ -75,6 +76,9 @@ def main():
             for leaf in ('applications.sql','metadata.json'):
                 (scratch/leaf).write_bytes(run(['docker','exec',cid,'cat','/capture/'+leaf]))
             exported=json.loads((scratch/'metadata.json').read_text())
+            dump=(scratch/'applications.sql').read_bytes()
+            report['tuple_separators']={name:dump.count(value) for name,value in
+                (('compact',b'),('),('space',b'), ('),('newline',b'),\n('))}
             index=backup_bitwarden_pair.extract(scratch/'applications.sql','vault',exported['export_started_ns'],
                                                 max_bytes=1024**2,deadline=time.monotonic()+10)
             assert index['references']==[{'path':cipher+'/'+attachment,'size':23}]
@@ -82,8 +86,9 @@ def main():
             sql('DROP DATABASE vault;')
             run(['docker','exec','-i',cid,'mariadb','--no-defaults','--protocol=socket','-uroot'],
                 (scratch/'applications.sql').read_bytes())
-            restored=sql('SELECT Attachments FROM vault.Cipher;').decode().strip()
+            restored=sql("SELECT Attachments FROM vault.Cipher WHERE Id='"+cipher+"';").decode().strip()
             assert json.loads(restored)==json.loads(metadata)
+            assert sql('SELECT COUNT(*) FROM vault.Cipher;').strip()==b'2'
             report['checks']['complete_insert_restore']=True
             report['dump_bytes']=(scratch/'applications.sql').stat().st_size
         report['passed']=True
