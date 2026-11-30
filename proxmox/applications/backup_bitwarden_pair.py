@@ -63,6 +63,7 @@ def values(text, columns):
         if text[offset:] == ';\n': return
         require(text[offset] == ',', 'Refuse trailing attachment INSERT data')
         offset += 1
+        if text[offset:offset+1] == '\n': offset += 1
     raise ValueError('A complete native attachment INSERT is required')
 
 
@@ -115,6 +116,17 @@ def extract(path, schema, started_ns, *, max_bytes, deadline):
             if current != schema: continue
             if raw == b'CREATE TABLE `Cipher` (\n': created = True
             if not raw.startswith(b'INSERT INTO `Cipher`'): continue
+            # Native extended INSERTs put subsequent tuples on separate lines.
+            parts = [raw]; statement_bytes = len(raw)
+            while parts[-1].endswith(b'),\n'):
+                require(time.monotonic() < deadline, 'Attachment reference extraction exceeded its deadline')
+                part = stream.readline(MAX_LINE+1)
+                total += len(part); statement_bytes += len(part)
+                require(part.startswith(b'(') and part.endswith(b'\n')
+                        and statement_bytes <= MAX_LINE and total <= max_bytes,
+                        'Preserve oversized or truncated native dump rows')
+                parts.append(part)
+            raw = b''.join(parts)
             text = raw.decode('utf-8'); match = INSERT.match(text)
             require(created and match is not None, 'Require the captured Cipher table and complete INSERT columns')
             columns = re.findall('`([^`]+)`', match[1])

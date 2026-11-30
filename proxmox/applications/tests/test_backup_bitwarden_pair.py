@@ -44,8 +44,26 @@ class BitwardenPairTests(unittest.TestCase):
         raw = "a\0b\bc\nd\re\tf\x1ag'\"\\é"
         text = '('+sql(raw)+',NULL,0xABCDEF,-42,1.5),(\'it\'\'s\',NULL,0x00,0,0);\n'
         self.assertEqual(list(subject.values(text,5)), [[raw,None,'0xABCDEF','-42','1.5'],["it's",None,'0x00','0','0']])
-        for text in ('', '(1)', '(1);', '(1);\nextra', '(1),', "('partial);\n", "('bad\\x');\n", '(func());\n', '(1,2);\n'):
+        self.assertEqual(list(subject.values(text.replace('),(', '),\n('),5)), list(subject.values(text,5)))
+        for text in ('', '(1)', '(1);', '(1);\nextra', '(1),', '(1),\n', '(1),\n\n(2);\n',
+                     '(1),\n--comment\n(2);\n', "('partial);\n", "('bad\\x');\n", '(func());\n', '(1,2);\n'):
             with self.subTest(text=text), self.assertRaises(ValueError): list(subject.values(text,1))
+
+    def test_native_multiline_insert_preserves_references_and_bounds_the_whole_statement(self):
+        self.write_dump(); first = self.dump.read_text()[:-2]+',\n'
+        second = "('e678e3df-4ffd-4119-bbb5-668bc527192a',NULL,'second tuple');\n"
+        good = first+second; self.dump.write_text(good)
+        self.assertEqual(self.extract()['references'], [{'path':CIPHER+'/'+ATTACHMENT,'size':self.file.stat().st_size}])
+        for tail in ('', second[:-1], 'USE `other`;\n', second.replace(');', '),\n')):
+            self.dump.write_text(first+tail)
+            with self.subTest(tail=tail), self.assertRaises(ValueError): self.extract()
+        self.dump.write_text(good)
+        with patch.object(subject,'MAX_LINE',max(map(len,good.encode().splitlines(keepends=True)))), self.assertRaises(ValueError):
+            self.extract()
+        with self.assertRaises(ValueError):
+            subject.extract(self.dump,'vault',self.started,max_bytes=len(good.encode())-1,deadline=time.monotonic()+5)
+        with patch.object(subject.time,'monotonic',side_effect=[0,0,0,5]), self.assertRaises(ValueError):
+            subject.extract(self.dump,'vault',self.started,max_bytes=1024**2,deadline=5)
 
     def test_references_are_from_dump_and_omit_private_names_keys_and_unrelated_schemas(self):
         self.write_dump(suffix='USE `other`;\nINSERT INTO `Cipher` VALUES (UNSUPPORTED);\n')
