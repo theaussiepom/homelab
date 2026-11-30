@@ -227,12 +227,38 @@ The native client uses the explicitly installed recovery public key on every enc
 | Field | Type | Required/default | Meaning |
 | --- | --- | --- | --- |
 | <a id="backup-job-capture-pause"></a>`capture.pause` | Unique app-ID list | Required; may be empty | Permits stopping and restarting only the listed apps' already-running Compose services. Every `application-export` dataset requires its app in this list. |
-| <a id="backup-job-capture-database-lock"></a>`capture.database_lock` | Unique app-ID list | Required; may be empty | Must list exactly the enrolled MariaDB apps. Authorises their all-table read lock while exporting all databases, routines, events and triggers. |
+| <a id="backup-job-capture-database-lock"></a>`capture.database_lock` | Unique app-ID list | Required; may be empty | Selects MariaDB apps that explicitly permit an all-table read lock. Each enrolled MariaDB app must appear in exactly one of `database_lock` or `database_live`. |
+| <a id="backup-job-capture-database-live"></a>`capture.database_live` | App-ID → closed object map | Optional; defaults to `{}` | Selects the live InnoDB export for enrolled MariaDB apps. Each value requires only `schemas`; null and unknown keys are rejected. Cannot overlap `database_lock`. |
+| <a id="backup-job-capture-database-live-schemas"></a>`capture.database_live.<app>.schemas` | Unique schema-name list | Required for each live producer; nonempty | Minimum required application schemas, 1–1,024 distinct names of 1–64 ASCII letters, digits or underscores. System schemas are forbidden. Missing required schemas fail capture. All additional non-system schemas are also exported and must satisfy the same name and engine checks. |
 | <a id="backup-job-capture-influx-tokens"></a>`capture.influx_tokens` | App-ID → secret-source map | Required; may be empty | Must include exactly the enrolled InfluxDB apps, each selecting its existing operator-token file. Follow [operator-token custody and file ownership](../backup/configure.md#prepare-an-existing-influxdb-operator-token-when-selected). |
 
-PostgreSQL uses the `pg_dumpall` for its installed major version with local peer authentication. The export includes global objects and roles, with an individual snapshot for each database. MariaDB uses its native logical dump of all databases while holding the explicitly authorised all-table read lock. Influx uses its native full backup command. Raw database engine directories never enter the selected-file archive. These native formats still need a compatible restore environment, including the required extensions and plugins. Producing them does not prove that a restored service works.
+PostgreSQL uses the `pg_dumpall` for its installed major version with local peer authentication. The export includes global objects and roles, with an individual snapshot for each database. MariaDB selects either the explicitly authorised all-table read lock or the live export below. Influx uses its native full backup command. Raw database engine directories never enter the selected-file archive. These native formats still need a compatible restore environment, including the required extensions and plugins. Producing them does not prove that a restored service works.
 
 For example, a composition with Bitwarden `vault` and MariaDB `database` needs `pause: [vault]` and `database_lock: [database]`. Authentik likewise needs permission to pause its managed app services and must include its PostgreSQL member in the group. A missing pause permission, Influx token, group member or database lock fails compilation or the checks before capture. You cannot supply an arbitrary command hook.
+
+### Live MariaDB export
+
+For example, this **capture fragment** selects an enrolled app named `database`:
+
+```yaml
+capture:
+  pause: []
+  database_lock: []
+  database_live:
+    database:
+      schemas: [example_app]
+  influx_tokens: {}
+```
+
+Live capture uses the installed `mariadb-dump` with `--no-defaults`, socket-root authentication, `--single-transaction --quick` and explicit no-table-lock options. `applications.sql` includes all non-system schemas in one InnoDB snapshot, including views, routines, events, triggers and binary data. Every base table must use InnoDB. Sequences, unsupported engines, missing required schemas and unsafe names fail without changing capture mode or stopping an application.
+
+A bounded native `BACKUP STAGE BLOCK_DDL` session prevents schema changes and nontransactional system-table writes while normal InnoDB writes and commits continue. It does not enter `BLOCK_COMMIT` or use a global read lock. Guard acquisition allows five seconds per lock wait and fifteen seconds overall; failure or loss of that session aborts the export. Schema migrations and account/plugin maintenance must tolerate being deferred during this interval. The worker's existing phase timeout also bounds the entire capture. See upstream [backup stages](https://mariadb.com/docs/server/reference/sql-statements/administrative-sql-statements/backup-commands/backup-stage) and [logical exports](https://mariadb.com/docs/server/clients-and-utilities/backup-restore-and-import-clients/mariadb-dump).
+
+`plugins.sql` records active dynamic plugins from the guarded server inventory using documented `INSTALL PLUGIN IF NOT EXISTS` statements. Built-in plugins remain part of the compatible server. Dynamic plugin names accept 1–64 ASCII letters/digits/underscores and their libraries 1–128 such characters followed by `.so`; unsupported identities or states refuse capture. This avoids the malformed conditional plugin SQL emitted by the MariaDB 12.3.3 dump client. `system.sql` separately exports users, grants, UDFs, servers and time zones with `--replace`, replacing bootstrap accounts on the isolated recovery server. These flags affect generated restore SQL, not the source server. Application rows never use an ignore-error export option. Internal logs and optimizer statistics are not recovery inputs. `metadata.json` records server version, collation, schemas, table engines and plugins without credential hashes; `/etc/mysql` remains part of the existing configuration archive. SQL exports contain credentials and application data and remain private inside the encrypted archive. System metadata is not claimed to share the application transaction's snapshot.
+
+The database volume must retain at least 10 percent free space and at least 256 MiB throughout export. This headroom check is separate from the existing staging limits: a long-lived snapshot can retain undo history on the database volume even when the exporter streams rows. Capacity exhaustion, command failure or empty output aborts the capture and preserves failure evidence. There is no stop/restart, freeze or blocking-lock fallback.
+
+First installation and later CD install the same finite helper; selecting this method changes only backup policy and tooling, not the database service or image. The installed server/client must support the native backup stages and logical system export. A successful source check does not establish runtime compatibility. Restore `plugins.sql`, `system.sql` and `applications.sql`, in that order, in an isolated compatible MariaDB environment with the required plugins, and verify authentication, grants and representative data. See [scoped capture and recovery](../backup/operations.md#capture-one-live-mariadb-member). Database-only recovery does not recover a consumer's attachments or configuration.
 
 ### Coordinated execution and failure behavior
 

@@ -185,9 +185,12 @@ def reap(peers, *, success, deadline):
     require(not success or not failed, 'A recovery worker did not confirm successful completion')
 
 
-def run(path, *, launch=subprocess.Popen, admission=admit):
+def run(path, *, launch=subprocess.Popen, admission=admit, member=None):
     os.umask(0o077)
     value = schedule(read_json(path, private=True)); group = value['group']
+    if member is not None:
+        require(member in group['members'], 'Select a declared backup member')
+        group = {**group, 'members': {member: group['members'][member]}}
     deployment_state.bootstrap_closed()
     peers = {}; holds = {}
     generation = uuid.uuid4().hex; stamp = int(time.time())
@@ -204,7 +207,14 @@ def run(path, *, launch=subprocess.Popen, admission=admit):
         require(all(cfg['app']['backup']['job']['group']['name'] == group['name']
                 for cfg, _ in admitted.values()), 'Preserve the root recovery group identity')
         import backup_readiness
-        backup_readiness.verify(value, admitted)
+        if member is None:
+            backup_readiness.verify(value, admitted)
+        else:
+            selected = backup_capture.recipes(admitted[member][0]['app']['backup'])
+            require(not selected['pause'] and selected['databases']
+                    and all(row['type'] == 'mariadb' and 'live_schemas' in row for row in selected['databases']),
+                    'Member-only capture requires the live MariaDB producer without service pauses')
+            backup_readiness.verify(value, admitted, member=member)
         root = Path(scopes[0][0]); private_directory(root)
         attempts = root/'backup-groups'; private_directory(attempts, create=not attempts.exists())
         operation = attempts/generation; private_directory(operation, create=True)
@@ -341,13 +351,14 @@ def main():
     """Run one declared recovery group from its protected schedule descriptor."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--group', type=Path, required=True)
+    parser.add_argument('--member', help='Capture one declared live MariaDB member; not an application recovery set')
     args = parser.parse_args()
     backup_user.execution()
     def interrupted(signum, frame):
         """Abort through the operation cleanup path when the timer is interrupted."""
         raise InterruptedError('Recovery coordinator interrupted')
     signal.signal(signal.SIGTERM, interrupted); signal.signal(signal.SIGINT, interrupted)
-    print(json.dumps(run(args.group)))
+    print(json.dumps(run(args.group, **({'member': args.member} if args.member is not None else {}))))
 
 
 if __name__ == '__main__':

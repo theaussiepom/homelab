@@ -141,6 +141,19 @@ class BackupJobTests(unittest.TestCase):
         with patch.object(subject.backup_capture,'recipes',side_effect=ValueError('invalid capture')):
             with self.assertRaisesRegex(ComponentError,'backup-capture-binding'):subject.bind(resolver,value)
 
+    def test_live_mariadb_selection_and_required_schema_contract(self):
+        value, resolver = fixture()
+        resolver.apps = {'db': {'adapter':'mariadb','guest':'one'}}
+        value['capture']['database_live'] = {'db':{'schemas':['example']}}
+        subject.bind(resolver, value)
+        self.assertEqual(resolver.guests['one']['backup']['job']['capture']['database_live'], value['capture']['database_live'])
+        for change in (lambda c: c.update(database_lock=['db']),
+                       lambda c: c['database_live']['db'].update(schemas=[]),
+                       lambda c: c['database_live']['db'].update(command='forbidden'),
+                       lambda c: c.update(database_live={'foreign':{'schemas':['example']}})):
+            other = copy.deepcopy(value); change(other['capture'])
+            with self.assertRaises(ComponentError): subject.bind(resolver, other)
+
     def test_database_capabilities_are_bound_to_their_owning_guest(self):
         value, resolver = fixture()
         resolver.apps = {'db': {'adapter': 'mariadb', 'guest': 'one'},

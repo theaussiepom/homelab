@@ -86,6 +86,8 @@ class GuestReadinessTests(unittest.TestCase):
     def test_own_completed_deployment_is_ready_without_final_job_and_repeat_preserves_keys(self):
         with patch.dict(os.environ,{'PBS_API_TOKEN':'management-sentinel'}):self.ordinary()
         value,admitted=self.admitted();subject.verify(value,admitted)
+        subject.verify(value,admitted,member=next(iter(admitted)))
+        with self.assertRaises(ValueError): subject.verify(value,admitted,member='foreign')
         self.assertEqual(self.events,['helpers','create-key','worker'])
         cfg=next(iter(admitted.values()))[0]
         credential=Path(cfg['app']['backup']['job']['secrets']['password']['path']).parent

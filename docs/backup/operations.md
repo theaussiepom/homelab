@@ -179,3 +179,15 @@ pending markers and per-attempt receipts. An unexpected staging tree stays in
 place for review. The rolling failure record reports the cleanup outcome.
 
 For server or storage loss, recover the existing datastore and access configuration before resuming writers. Private keys recover encryption, not missing data; offsite replication is what covers loss of all local backup media.
+
+
+## Capture one live MariaDB member
+
+Use the existing CD account and the installed, hash-qualified controller from the selected deployment. `backup_controller.py --group <installed-schedule.json> --member <backup-id>` captures one declared member. Resolve both paths from the installed service and its selected source bundle; do not copy the schedule, invent another group or run a detached dump. The normal user identity, installed-source, timer, deployment-receipt, secret, route, capacity and hold checks still apply. The timer must satisfy normal admission and must not overlap another capture.
+
+This selection is supported only when that member has live MariaDB producers and no permitted service pauses. It locks and launches only that member, using the ordinary worker, fresh generation, encrypted PBS upload and exact readback. It does not launch the other group members. Its recovery-set manifest lists only the selected database member; it is not a complete application or full-group recovery point. Without `--member`, ordinary scheduled group behaviour remains unchanged, including any explicitly permitted application pauses.
+
+Inspect the resulting member, snapshot, completed capture, readback and closure records before reporting success. To qualify restoration, follow [prove recovery](#prove-recovery) with independently stored recovery material, restore the exported SQL to an isolated compatible MariaDB server, and verify required schemas, views/routines/events/triggers, binary data, users/grants and authentication plugins. Never import `system.sql` into the production server or log its credential material. Record database restore separately from application recovery: consumers may also need matching files and independent keys.
+
+
+MariaDB system restore needs a temporary recovery administrator whose name is absent from the export. Grant that account the required administrative/grant rights only on the isolated recovery server and use it for the import. Include any required `PROXY ... WITH GRANT OPTION` permissions explicitly; `ALL PRIVILEGES` does not include them. The exported system statements replace source accounts, including `root`; importing them as an account they replace can revoke that session's privileges partway through. Import `plugins.sql`, then `system.sql`, then `applications.sql`, with strict error checking and without `--force`. Confirm plugin names/libraries against `metadata.json`, test restored authentication/permissions, then remove the temporary recovery administrator after a restored administrator works. This is isolated recovery setup, never a production-account change.
