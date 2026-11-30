@@ -48,7 +48,9 @@ def validate(value):
     require(isinstance(dest['fingerprint'], str) and re.fullmatch(
         r'[0-9a-f]{2}(?::[0-9a-f]{2}){31}', dest['fingerprint']), 'Pin the PBS certificate fingerprint')
     schedule(value['schedule']); limits(value['limits'])
-    exact(value['capture'], ('pause', 'database_lock', 'influx_tokens'), ('database_live',))
+    exact(value['capture'], ('pause', 'database_lock', 'influx_tokens'), ('database_live', 'file_views'))
+    require('file_views' not in value['capture'] or value['capture']['file_views'] == 'zfs',
+            'Live file captures require the selected ZFS view capability')
     live = value['capture'].get('database_live', {})
     require(isinstance(live, dict) and len(live) <= 1024
             and all(isinstance(key, str) and re.fullmatch(r'[a-z][a-z0-9_-]{0,62}', key) for key in live),
@@ -97,7 +99,8 @@ def owner(value):
 
 def schedule(value):
     """Limit UTC scheduling to the supported calendar and bounded jitter."""
-    exact(value, ('calendar', 'jitter_seconds'))
+    exact(value, ('calendar', 'jitter_seconds'), ('enabled',))
+    require(type(value.get('enabled', True)) is bool, 'Select an explicit Boolean schedule state')
     require(isinstance(value['calendar'], str) and re.fullmatch(
         r'hourly|daily|[0-2][0-9]:[0-5][0-9]', value['calendar'])
         and (':' not in value['calendar'] or int(value['calendar'][:2]) < 24)

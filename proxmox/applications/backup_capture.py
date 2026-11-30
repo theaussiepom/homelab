@@ -22,6 +22,9 @@ def normalize(inventory):
     for row in inventory['configuration'].values():
         add(row['path'], row['kind'], 'files')
     for app in inventory['applications'].values():
+        if 'live_capture' in app:
+            import backup_live
+            excluded.update(backup_live.paths(app)['exclude'])
         for row in app['configuration'].values():
             add(row['path'], row['kind'], 'files')
         for path in app['runtime_files']:
@@ -45,9 +48,25 @@ def normalize(inventory):
     return {'include': result, 'exclude': sorted(excluded)}
 
 
+def compose_producer(app_id, producer):
+    """Validate the same finite owned Compose control for pause, flush and copies."""
+    require(isinstance(producer, dict) and producer.get('type') == 'compose'
+            and set(producer) - {'overlay'} == {'type', 'project', 'file', 'services'}
+            and isinstance(producer['services'], list) and producer['services']
+            and len(set(producer['services'])) == len(producer['services'])
+            and all(isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name)
+                    for name in [producer['project'], *producer['services']])
+            and isinstance(producer['file'], str) and re.fullmatch(
+                r'/opt/homelab-app/[A-Za-z0-9_.-]+\.ya?ml', producer['file']),
+            'Use only owned Compose services for backup control')
+    require('overlay' not in producer or producer['overlay'] == '/opt/homelab-app/component-'+app_id+'-environment.yml',
+            'Bind only this app owned private environment overlay')
+    return {'app': app_id, **producer}
+
+
 def recipes(inventory):
     """Select only compiler-bound local services and owning native producers."""
-    job = inventory['job']; result = {'pause': [], 'databases': []}
+    job = inventory['job']; result = {'pause': [], 'databases': [], 'controls': []}
     apps = inventory['applications']
     live = job['capture'].get('database_live', {})
     require(isinstance(apps, dict) and all(isinstance(key, str) and re.fullmatch(
@@ -58,23 +77,23 @@ def recipes(inventory):
     for app_id, app in apps.items():
         state = any(row.get('capture') == 'application-export' for row in app['storage'].values())
         producer = app.get('producer')
+        if 'live_capture' in app:
+            import backup_live
+            backup_live.paths(app)
+            require(job['capture'].get('file_views') == 'zfs'
+                    and app_id not in job['capture']['pause'],
+                    'Live capture requires stable file views and forbids service pauses')
+            if app['live_capture']['method'] in ('sqlcipher', 'leveldb', 'mosquitto') or 'database_files' in app['live_capture']:
+                result['controls'].append(compose_producer(app_id, producer))
         if state:
-            require(app_id in job['capture']['pause'] and producer is not None
+            require('live_capture' in app or app_id in job['capture']['pause'] and producer is not None
                     and producer['type'] == 'compose',
-                    'Changing app state needs an explicitly permitted supported quiesce')
+                    'Changing app state needs a declared live method or explicitly permitted quiesce')
         if app_id in job['capture']['pause']:
-            require(producer is not None and producer['type'] == 'compose'
-                    and set(producer) - {'overlay'} == {'type', 'project', 'file', 'services'}
-                    and isinstance(producer['services'], list) and producer['services']
-                    and len(set(producer['services'])) == len(producer['services'])
-                    and all(isinstance(name, str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', name)
-                            for name in [producer['project'], *producer['services']])
-                    and isinstance(producer['file'], str) and re.fullmatch(
-                        r'/opt/homelab-app/[A-Za-z0-9_.-]+\.ya?ml', producer['file']),
-                    'Use only owned Compose services for a backup pause')
-            require('overlay' not in producer or producer['overlay'] == '/opt/homelab-app/component-'+app_id+'-environment.yml',
-                    'Bind only this app owned private environment overlay')
-            result['pause'].append({'app': app_id, **producer})
+            require(job['capture'].get('file_views') != 'zfs' or app['adapter'] == 'cloudbeaver',
+                    'The live capture policy permits only the CloudBeaver stop exception')
+            row = compose_producer(app_id, producer)
+            result['pause'].append(row); result['controls'].append(row)
         if app['adapter'] in ('postgresql', 'mariadb', 'influxdb'):
             require(producer is not None and producer['type'] == app['adapter'],
                     'Native database exports belong to their owning guest')
@@ -106,11 +125,12 @@ def recipes(inventory):
 
 
 def compose(row, action):
-    require(action in ('stop', 'start', 'ps', 'health'), 'Use a finite backup service action')
+    require(action in ('stop', 'start', 'ps', 'health', 'container'), 'Use a finite backup service action')
     args = ['docker', 'compose', '--project-name', row['project'], '-f', row['file']]
     if 'overlay' in row: args += ['-f', row['overlay']]
     return args + ({'stop': ['stop', '--timeout', '60'], 'start': ['start'],
                     'ps': ['ps', '--status', 'running', '--services'],
+                    'container': ['ps', '--all', '--quiet'],
                     'health': ['ps', '--all', '--format', 'json']}[action]) + row['services']
 
 

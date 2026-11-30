@@ -119,3 +119,10 @@ class GroupTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 worker.serve(value, None, io.BytesIO(), runner=execute, receive=lambda *a, **k: next(calls))
         finally: fixture.doCleanups()
+
+
+    def test_dependency_closure_deduplicates_shared_ancestors(self):
+        selected=scope();row=next(iter(selected['members'].values()))
+        selected['members']={name:{**row,'vmid':610+i,'hostname':name} for i,name in enumerate(('a','b','c'))}
+        selected['dependencies']={'a':['b','c'],'b':['c'],'c':[]}
+        self.assertEqual(group.required_members(selected,'a'),{'a','b','c'})

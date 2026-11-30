@@ -53,6 +53,16 @@ class BackupJobTests(unittest.TestCase):
         value['destination']['namespace'] = 'a'*32
         subject.job(value)
 
+    def test_schedule_enablement_is_an_explicit_boolean_and_defaults_to_existing_behavior(self):
+        value,_=fixture()
+        subject.job(value)
+        for enabled in (True,False):
+            value['schedule']['enabled']=enabled
+            subject.job(value)
+        for enabled in (None,0,1,'false',[],{}):
+            value['schedule']['enabled']=enabled
+            with self.subTest(enabled=enabled),self.assertRaises(ComponentError):subject.job(value)
+
     def test_invalid_client_identifiers_report_client_diagnostic(self):
         for field in ('staging_volume','interface','backup_id'):
             value,_=fixture();value['clients']['one'][field]='invalid/path'
@@ -259,5 +269,29 @@ class BackupJobTests(unittest.TestCase):
         resolver.site['secret_sources']['influx-operator'] = {'type': 'environment', 'name': 'INFLUX_TOKEN'}
         with self.assertRaisesRegex(ComponentError, 'backup-file-secret'): subject.bind(resolver, value)
 
+
+
+    def test_live_database_file_pairs_derive_their_separate_producers(self):
+        value,resolver=fixture();value['capture']['file_views']='zfs'
+        resolver.guests['two']=copy.deepcopy(resolver.guests['one'])
+        resolver.guests['two']['identity']={'vmid':611,'hostname':'two'}
+        value['clients']['two']=copy.deepcopy(value['clients']['one'])
+        value['capture']['database_live']={'mariadb':{'schemas':['vault']}}
+        resolver.apps={'mariadb':{'guest':'two','adapter':'mariadb'},
+            'postgres':{'guest':'two','adapter':'postgresql'},
+            'vault':{'guest':'one','adapter':'bitwarden','settings':{'settings':{'database_name':'vault'}}},
+            'identity':{'guest':'one','adapter':'authentik','settings':{'database':{'name':'identity'}}}}
+        records=resolver.guests['one']['backup']['applications']
+        for app,method,typ,target in [('vault','bitwarden-attachments','mariadb','mariadb'),
+                                      ('identity','authentik-files','postgresql','postgres')]:
+            records[app]={'databases':[{'type':typ,'target':{'app':target}}],
+                          'live_capture':{'method':'files','database_files':method}}
+        group=subject.bind(resolver,value)['group']
+        self.assertEqual(group['dependencies'],{'guest-610':['guest-611'],'guest-611':[]})
+        self.assertEqual(group['file_pairs']['vault'],{'method':'bitwarden-attachments','database':'vault',
+            'consumer':'guest-610','producer':'guest-611','producer_app':'mariadb'})
+        self.assertEqual(group['file_pairs']['identity']['producer_app'],'postgres')
+        records['vault']['live_capture'].pop('database_files')
+        with self.assertRaisesRegex(ComponentError,'capture-binding'):subject.bind(resolver,value)
 
 if __name__ == '__main__': unittest.main()

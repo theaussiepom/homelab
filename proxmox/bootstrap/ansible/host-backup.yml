@@ -1,0 +1,245 @@
+---
+- name: Prepare the separate backup file-view identity
+  hosts: deploy
+  become: true
+  gather_facts: false
+  vars:
+    backup_key: /home/homelab-runner/.ssh/proxmox-host-backup
+  tasks:
+    - name: Require the existing single runner and host
+      ansible.builtin.assert:
+        that: ["groups.deploy | length == 1", "groups.pve | length == 1"]
+    - name: Verify the private runner key directory
+      ansible.builtin.stat:
+        path: /home/homelab-runner/.ssh
+        follow: false
+      register: backup_directory
+    - name: Preserve the existing runner custody
+      ansible.builtin.assert:
+        that:
+          - backup_directory.stat.isdir | default(false)
+          - backup_directory.stat.pw_name == 'homelab-runner'
+          - backup_directory.stat.mode == '0700'
+    - name: Inspect both dedicated key files
+      ansible.builtin.stat:
+        path: '{{ backup_key }}{{ item }}'
+        follow: false
+      loop: ['', '.pub']
+      register: backup_keys
+    - name: Preserve partial or linked keys
+      ansible.builtin.assert:
+        that:
+          - backup_keys.results[0].stat.exists == backup_keys.results[1].stat.exists
+          - not backup_keys.results[0].stat.exists or (backup_keys.results[0].stat.isreg | default(false) and backup_keys.results[0].stat.nlink == 1 and backup_keys.results[0].stat.pw_name == 'homelab-runner' and backup_keys.results[0].stat.mode == '0600')
+          - not backup_keys.results[1].stat.exists or (backup_keys.results[1].stat.isreg | default(false) and backup_keys.results[1].stat.nlink == 1 and backup_keys.results[1].stat.pw_name == 'homelab-runner')
+    - name: Generate only an absent Ed25519 pair
+      ansible.builtin.command:
+        argv: [ssh-keygen, -q, -t, ed25519, -N, '', -C, homelab-backup-file-view, -f, '{{ backup_key }}']
+      become_user: homelab-runner
+      vars:
+        ansible_remote_tmp: /home/homelab-runner/.ansible/tmp
+      when: not backup_keys.results[0].stat.exists
+      no_log: true
+    - name: Read the public identity
+      ansible.builtin.slurp:
+        src: '{{ backup_key }}.pub'
+      register: backup_public
+    - name: Derive the retained public identity
+      ansible.builtin.command:
+        argv: [ssh-keygen, -y, -P, '', -f, '{{ backup_key }}']
+      become_user: homelab-runner
+      vars:
+        ansible_remote_tmp: /home/homelab-runner/.ansible/tmp
+      register: backup_derived
+      changed_when: false
+      no_log: true
+    - name: Require a matching Ed25519 pair
+      ansible.builtin.assert:
+        that:
+          - backup_derived.stdout.split()[:2] == (backup_public.content | b64decode).split()[:2]
+          - backup_derived.stdout is match('^ssh-ed25519 [A-Za-z0-9+/=]+')
+      no_log: true
+    - name: Read the existing application public identity
+      ansible.builtin.slurp:
+        src: /home/homelab-runner/.ssh/applications.pub
+      register: backup_application_public
+    - name: Keep both capabilities separate
+      ansible.builtin.assert:
+        that:
+          - backup_derived.stdout.split()[:2] != (backup_application_public.content | b64decode).split()[:2]
+      no_log: true
+    - name: Select the public capability key
+      ansible.builtin.set_fact:
+        backup_public_key: '{{ backup_derived.stdout.split()[:2] | join(" ") }}'
+
+- name: Install the restricted host capability
+  hosts: pve
+  become: true
+  gather_facts: false
+  vars:
+    backup_helper: /usr/local/libexec/homelab-host-backup.py
+    backup_line: 'restrict,from="{{ hostvars[groups.deploy[0]].ansible_host }}",command="/usr/bin/python3 -I -B /usr/local/libexec/homelab-host-backup.py" {{ hostvars[groups.deploy[0]].backup_public_key }}'
+  tasks:
+    - name: Require literal host and runner addresses
+      ansible.builtin.assert:
+        that:
+          - ansible_host is match('^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
+          - hostvars[groups.deploy[0]].ansible_host is match('^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$')
+    - name: Verify root-owned bundle ancestors before installation
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, -B, -c, "{{ backup_verifier }}\nverify(sys.argv[1], owner=0)", '{{ backup_destination }}']
+      changed_when: false
+    - name: Inspect the immutable host bundle
+      ansible.builtin.stat:
+        path: '{{ backup_destination }}'
+        follow: false
+      register: backup_bundle
+    - name: Verify any retained bundle before reuse
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, -B, -c, "{{ backup_verifier }}\nverify(sys.argv[1], sys.argv[2], owner=0)", '{{ backup_destination }}', '{{ backup_source_hash }}']
+      when: backup_bundle.stat.exists
+      changed_when: false
+    - name: Create only the absent root-owned source directory
+      ansible.builtin.file:
+        path: '{{ backup_destination }}'
+        state: directory
+        owner: root
+        group: root
+        mode: '0755'
+      when: not backup_bundle.stat.exists
+    - name: Install the closed public helper dependency set
+      ansible.builtin.copy:
+        src: '{{ backup_source }}/{{ item }}'
+        dest: '{{ backup_destination }}/{{ item }}'
+        owner: root
+        group: root
+        mode: '0444'
+        force: false
+        follow: false
+      loop: '{{ backup_files }}'
+      when: not backup_bundle.stat.exists
+    - name: Verify the entire installed bundle before authorizing it
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, -I, -B, -c, "{{ backup_verifier }}\nverify(sys.argv[1], sys.argv[2], owner=0)", '{{ backup_destination }}', '{{ backup_source_hash }}']
+      changed_when: false
+    - name: Inspect host evidence custody
+      ansible.builtin.stat:
+        path: /var/lib/homelab-backup-host
+        follow: false
+      register: backup_custody
+    - name: Preserve foreign host evidence custody
+      ansible.builtin.assert:
+        that:
+          - not backup_custody.stat.exists or (backup_custody.stat.isdir | default(false) and backup_custody.stat.uid == 0 and backup_custody.stat.mode == '0700')
+    - name: Prepare only absent host evidence custody
+      ansible.builtin.file:
+        path: /var/lib/homelab-backup-host
+        state: directory
+        owner: root
+        group: root
+        mode: '0700'
+      when: not backup_custody.stat.exists
+    - name: Inspect any existing helper
+      ansible.builtin.stat:
+        path: '{{ backup_helper }}'
+        follow: false
+        checksum_algorithm: sha256
+      register: backup_installed
+    - name: Preserve a changed or untrusted helper
+      ansible.builtin.assert:
+        that:
+          - not backup_installed.stat.exists or (backup_installed.stat.isreg | default(false) and backup_installed.stat.uid == 0 and backup_installed.stat.mode == '0755' and backup_installed.stat.nlink == 1 and backup_installed.stat.checksum == lookup('ansible.builtin.file', backup_launcher_source, rstrip=False) | hash('sha256'))
+    - name: Install the absent root-owned implementation
+      ansible.builtin.copy:
+        src: '{{ backup_launcher_source }}'
+        dest: '{{ backup_helper }}'
+        owner: root
+        group: root
+        mode: '0755'
+        force: false
+    - name: Read current host authorizations
+      ansible.builtin.slurp:
+        src: /etc/pve/priv/authorized_keys
+      register: backup_authorizations
+      no_log: true
+    - name: Refuse a reused key or conflicting forced command
+      ansible.builtin.assert:
+        that:
+          - ((backup_authorizations.content | b64decode).splitlines() | select('search', hostvars[groups.deploy[0]].backup_public_key | regex_escape) | list) in [[], [backup_line]]
+          - ((backup_authorizations.content | b64decode).splitlines() | select('search', '/usr/local/libexec/homelab-host-backup.py' | regex_escape) | list) in [[], [backup_line]]
+      no_log: true
+    - name: Preserve authorizations in the private attempt
+      ansible.builtin.fetch:
+        src: /etc/pve/priv/authorized_keys
+        dest: '{{ backup_evidence }}/authorized_keys.before'
+        flat: true
+      no_log: true
+    - name: Register only this forced command
+      ansible.builtin.lineinfile:
+        path: /etc/pve/priv/authorized_keys
+        line: '{{ backup_line }}'
+        state: present
+        unsafe_writes: true
+      no_log: true
+    - name: Read the trusted host public key
+      ansible.builtin.slurp:
+        src: /etc/ssh/ssh_host_ed25519_key.pub
+      register: backup_host_key
+
+- name: Pin trust and verify the forced capability
+  hosts: deploy
+  become: true
+  gather_facts: false
+  vars:
+    backup_trust: '{{ hostvars[groups.pve[0]].ansible_host }} {{ (hostvars[groups.pve[0]].backup_host_key.content | b64decode).split()[:2] | join(" ") }}'
+  tasks:
+    - name: Inspect existing dedicated host trust
+      ansible.builtin.stat:
+        path: /var/lib/homelab-inputs/backup-host-known_hosts
+        follow: false
+      register: backup_known
+    - name: Read retained trust
+      ansible.builtin.slurp:
+        src: /var/lib/homelab-inputs/backup-host-known_hosts
+      when: backup_known.stat.exists
+      register: backup_prior
+      no_log: true
+    - name: Refuse changed trust
+      ansible.builtin.assert:
+        that:
+          - not backup_known.stat.exists or (backup_known.stat.isreg | default(false) and backup_known.stat.pw_name == 'homelab-runner' and backup_known.stat.mode == '0600' and (backup_prior.content | default('') | b64decode).rstrip('\n') == backup_trust)
+    - name: Save only absent trust
+      ansible.builtin.copy:
+        content: |
+          {{ backup_trust }}
+        dest: /var/lib/homelab-inputs/backup-host-known_hosts
+        owner: homelab-runner
+        group: homelab-runner
+        mode: '0600'
+        force: false
+    - name: Verify the exact installed capability
+      ansible.builtin.command:
+        argv: [ssh, -F, /dev/null, -T, -i, /home/homelab-runner/.ssh/proxmox-host-backup, -o, BatchMode=yes, -o, StrictHostKeyChecking=yes, -o, IdentitiesOnly=yes, -o, ControlMaster=no, -o, ClearAllForwardings=yes, -o, GlobalKnownHostsFile=/dev/null, -o, VerifyHostKeyDNS=no, -o, UpdateHostKeys=no, -o, UserKnownHostsFile=/var/lib/homelab-inputs/backup-host-known_hosts, -o, ConnectTimeout=10, 'root@{{ hostvars[groups.pve[0]].ansible_host }}', version]
+      become_user: homelab-runner
+      vars:
+        ansible_remote_tmp: /home/homelab-runner/.ansible/tmp
+      register: backup_version
+      changed_when: false
+    - name: Require the reviewed helper identity
+      ansible.builtin.assert:
+        that:
+          - (backup_version.stdout | from_json) == {'schema':'homelab-backup-file-view-v1','source_hash':backup_source_hash,'changed':false}
+    - name: Transfer the separate key only to protected secret transport
+      ansible.builtin.fetch:
+        src: /home/homelab-runner/.ssh/proxmox-host-backup
+        dest: '{{ backup_secret_transport }}/key'
+        flat: true
+      no_log: true
+    - name: Restrict the fetched controller transport before secret delivery
+      ansible.builtin.file:
+        path: '{{ backup_secret_transport }}/key'
+        state: file
+        mode: '0600'
+      delegate_to: localhost
+      become: false
+      no_log: true

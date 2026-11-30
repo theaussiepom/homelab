@@ -125,6 +125,14 @@ def lower_guest(plan, guest_id, *, inputs=INPUTS):
         cfg['deployment']['phases'].append('zabbix-agent')
     if 'backup' in guest:
         cfg['app']['backup'] = copy.deepcopy(guest['backup'])
+        if guest['backup'].get('job', {}).get('capture', {}).get('file_views') == 'zfs':
+            selected = [row for row in context.get('capabilities', {}).values() if row['type'] == 'backup-file-views']
+            require(len(selected) == 1, 'component.backup-file-view-capability')
+            source = plan.site['secret_sources'][selected[0]['ssh_private_key']]
+            require(source['type'] == 'file', 'component.context-file-credential')
+            require(selected[0]['ssh_private_key'] != context['credentials']['ssh_private_key'],
+                    'component.backup-file-view-capability')
+            cfg['paths'].update(host_backup_key=source['path'], host_backup_known_hosts=selected[0]['known_hosts'])
         cfg['deployment']['payload_phases']['pbs-agent'] = 'backup-agent'
         cfg['deployment']['phases'].append('pbs-agent')
         if 'group' in plan.resolved['backup']:

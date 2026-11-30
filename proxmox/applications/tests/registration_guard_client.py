@@ -20,9 +20,11 @@ class NoRedirect(HTTPRedirectHandler):
 
 def verify():
     # A clean server can report ready while default blueprints are still importing.
+    # Include the login flow used by the later unauthenticated HTTP assertion.
     deadline = time.monotonic() + 120
     while not (Flow.objects.filter(slug='default-provider-authorization-implicit-consent').exists()
                and Flow.objects.filter(slug='default-provider-invalidation-flow').exists()
+               and Flow.objects.filter(slug='default-authentication-flow').exists()
                and Outpost.objects.filter(managed='goauthentik.io/outposts/embedded').exists()
                and User.objects.filter(username='akadmin').exists()):
         if time.monotonic() >= deadline:

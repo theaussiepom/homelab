@@ -69,6 +69,10 @@ case "${1:-help}" in
     shift
     exec python3 "$base/nfs_access.py" "$@"
     ;;
+  backup-access)
+    shift
+    exec python3 "$base/backup_access.py" "$@"
+    ;;
   cd-access)
     shift
     exec python3 "$base/cd_access.py" "$@"
@@ -158,6 +162,7 @@ print(repository)
     echo "Reconcile only existing deployment-token permissions: ./bootstrap reconcile-access --work /private/access --request /private/access-request.json --host HOST [--apply PLAN_SHA256]"
     echo "Add personal root SSH keys to Proxmox: ./bootstrap personal-ssh --work /private/ssh --request /private/ssh.json --host HOST [--apply PLAN_SHA256]"
     echo "Provision restricted NFS attachment: ./bootstrap nfs-access --repository OWNER/PRIVATE-SITE --host HOST_IP --runner RUNNER_IP --environment JOB_ENVIRONMENT --out /new/private/attempt"
+    echo "Provision selected-file backup views: ./bootstrap backup-access --repository OWNER/PRIVATE-SITE --host HOST_IP --runner RUNNER_IP --environment BACKUP_ENVIRONMENT --out /new/private/attempt"
     echo "Enable main-branch bootstrap CD: ./bootstrap cd-access --bundle /private/bundle --out /new/private/cd-access"
     ;;
 esac

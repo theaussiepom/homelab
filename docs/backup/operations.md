@@ -7,7 +7,7 @@ Finish this procedure before relying on unattended backups. A successful deploym
 ## Observe the first backup
 
 1. Let the installed schedule reach its first authorized window. Confirm the controller is available and the intended complete group participates. Do not bypass a failed-operation hold or invoke an old worker by hand.
-2. Check the producer's completion record and the actual PBS task/snapshots. The expected members, namespaces, capture times and data manifest must agree. A successful snapshot from only one member does not complete a coordinated group.
+2. Check the producer's completion record and the actual PBS task/snapshots. The expected members, namespaces, capture times and data manifest must agree. Check the selected policy: legacy groups require complete coordinated success; live capture closes each successful guest independently. A failed live member prevents its dependents from running, while unrelated completed recovery sets remain usable.
 3. Check that any paused applications resumed and real service checks pass. Database exports and file captures must be associated with the intended recovery generation.
 4. Confirm that every required encrypted snapshot contains its recovery-wrapped client key and that the configured public-key identity is the intended one. The producer downloads `rsa-encrypted.key` using the client key to verify the signed snapshot manifest, checks its RSA-4096 envelope size, and records the envelope digest and selected recovery public-key fingerprint. This proves the envelope was read back; only the independent private-key recovery test below proves it can recover the client key.
 5. Record actual runtime and datastore/staging growth. Adjust declared bounds or timing through reviewed configuration if measured usage requires it; do not disable checks to accommodate unexplained growth.
@@ -27,7 +27,7 @@ systemctl --user show homelab-backup-example-recovery.service \
   --property=Result --property=ExecMainStatus
 ```
 
-Expect an active timer with a next scheduled time. After a run, the service must report `Result=success` and `ExecMainStatus=0`; before its first run these values are not backup evidence. Inspect the corresponding generation below as well.
+With `schedule.enabled: true`, expect an active timer with a next scheduled time. With `false`, expect an inactive, disabled timer; controlled qualification does not prove future scheduled execution. After a run, the service must report `Result=success` and `ExecMainStatus=0`; before its first run these values are not backup evidence. Inspect the corresponding generation below as well.
 
 | Location | What to verify |
 | --- | --- |
@@ -38,24 +38,39 @@ Expect an active timer with a next scheduled time. After a run, the service must
 | Each guest `<state_root>/<vmid>/ordinary-complete.json` and its immutable `pbs-agent` phase payload | Genuine guest readiness: the worker configuration and exact private inputs were installed and checked by that completed deployment. Nightly capture compares every member with the current schedule. |
 | Historical `<state_root>/backup-activation/<job-name>/<identity>/` | Retained old group-activation evidence. Success is not new readiness; failure or interruption remains a refusal. Do not edit or remove it. |
 | Controller `<state_root>/backup-groups/<generation>/started.json` | The attempted group and ordinary deployment receipt digests. The generation is a 32-character hexadecimal identifier. For a group spanning state roots, use the lexicographically first configured state root. |
-| Same directory, `complete.json` and `recovery-set.json` | Successful whole-group completion and the exact destinations/snapshots for restoration. `restore_verified: false` is intentional until a separate restore drill. |
+| Same directory, `complete.json` and `recovery-set.json` | Whole-run result. Legacy recovery sets contain snapshot coordinates; live results contain per-member outcomes. `restore_verified: false` is intentional until a separate restore drill. |
+| Live controller `<generation>/<member>/complete.json`, `closed.json`, `recovery-set.json` | This guest completed readback and released its own hold. Its version-2 recovery set contains this guest and its successful database dependencies. Another guest's failure does not invalidate these records. |
 | Same directory, `failed.json` | The run failed; retain it and any holds. A successful member is not whole-group success. |
 | Controller `backup-groups/<group>-latest-failure.json` and guest `.homelab-backup/latest-failure.json` | The most recent failure's generation, stage, exception type and safe reason. A subsequent failure replaces this detailed record. |
 | Each guest `<staging-volume-path>/.homelab-backup/<generation>/complete.json` | `status: uploaded`, matching generation, `archive_readback_verified: true`, the recovery public fingerprint and envelope digest. |
 | Same guest directory, `manifest.json` | Digests and sizes for the complete uploaded recovery payload. This is private operational metadata. |
 
-Choose the generation belonging to the observed run; do not select a directory merely because it has the newest modification time. From the controller, use the following read-only check after replacing both synthetic values. It prints only the group identifier and snapshot coordinates needed for the restore procedure:
+Choose the generation belonging to the observed run; do not select a directory merely because it has the newest modification time. From the controller, use the following read-only check after replacing the synthetic values. `PBS_MEMBER` selects a live guest; it is unused by the legacy group format. It prints only the group identifier and snapshot coordinates needed for the restore procedure:
 
 ```bash
 PBS_STATE_ROOT=/var/lib/example-deployment-state
 PBS_GENERATION=0123456789abcdef0123456789abcdef
-python3 - "$PBS_STATE_ROOT" "$PBS_GENERATION" <<'PYCODE'
+PBS_MEMBER=guest-610
+python3 - "$PBS_STATE_ROOT" "$PBS_GENERATION" "$PBS_MEMBER" <<'PYCODE'
 import hashlib, json, pathlib, re, sys
 assert re.fullmatch('[0-9a-f]{32}', sys.argv[2])
 operation = pathlib.Path(sys.argv[1]) / 'backup-groups' / sys.argv[2]
-assert not (operation / 'failed.json').exists(), 'This group failed'
-complete = json.loads((operation / 'complete.json').read_text())
-raw = (operation / 'recovery-set.json').read_bytes()
+aggregate = json.loads((operation / 'recovery-set.json').read_text())
+if aggregate['schema'] == 'homelab-pbs-recovery-results-v1':
+    member = sys.argv[3]
+    assert re.fullmatch('[A-Za-z0-9][A-Za-z0-9_.-]{0,127}', member)
+    result = aggregate['results'][member]
+    assert result['status'] == 'passed', 'This member did not complete'
+    evidence = operation / member
+    assert (evidence / 'closed.json').is_file(), 'Member hold was not closed'
+    assert not (evidence / 'failed.json').exists(), 'This member failed'
+    complete = json.loads((evidence / 'complete.json').read_text())
+    assert complete == result
+else:
+    assert not (operation / 'failed.json').exists(), 'This legacy group failed'
+    evidence = operation
+    complete = json.loads((evidence / 'complete.json').read_text())
+raw = (evidence / 'recovery-set.json').read_bytes()
 group = json.loads(raw)
 assert complete['status'] == 'passed'
 assert complete['generation'] == group['generation'] == sys.argv[2]
@@ -67,7 +82,9 @@ for member, row in sorted(group['members'].items()):
 PYCODE
 ```
 
-Preserve the verified `recovery-set.json` in the protected rehearsal record. During restoration, compare the downloaded `group.json` byte-for-byte with it and compare the downloaded `data-manifest.json` digest with that member's `data_manifest_sha256` in the group. This binds the restored artifacts to the observed group rather than trusting an arbitrary timestamp.
+Preserve the verified `evidence/recovery-set.json` from the selected directory in the protected rehearsal record. For live capture, this is the per-member set, not the aggregate results file. During restoration, compare the downloaded `group.json` byte-for-byte with it and compare the downloaded `data-manifest.json` digest with that member's `data_manifest_sha256` in the group. This binds the restored artifacts to the observed group rather than trusting an arbitrary timestamp.
+
+For live captures, also check the [live capture limits and pairing rules](../reference/live-backup.md#execution-recovery-and-failures). File-only recovery cannot restore Node-RED memory context or other unsaved process state. Qualify read-only views and native exports while services remain running; only the explicitly permitted CloudBeaver local capture may pause. Keep the schedule disabled during cutover and enable it through CD after controlled readback and isolated restore succeed.
 
 In PBS, select **Datastore → your datastore → Content**, select each recorded namespace and expand its `host/<backup-id>` group. Its exact UTC snapshot must exist. In the corresponding task history, confirm the backup task finished successfully. Later server verification has a separate task/result; it does not decrypt the data or test application behavior.
 

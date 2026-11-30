@@ -228,5 +228,7 @@ def model(plan):
     if operational_backup:
         result['backup'] = {'name':'Configure backups', 'needs':['selection'],
                             'environment':'backup', 'workflow_secrets':['PBS_API_TOKEN']}
+        if 'dependencies' in resolved['backup']['group']['group']:
+            result['backup']['workflow_secrets'].append('PROXMOX_BACKUP_SSH_KEY')
     plan.check()
     return result

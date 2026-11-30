@@ -75,7 +75,10 @@
       },
       "backup": {
         "include": {},
-        "exclude": {}
+        "exclude": {},
+        "live_capture": {
+          "method": "files"
+        }
       }
     }
   },

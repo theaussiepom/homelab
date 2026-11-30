@@ -82,7 +82,8 @@ def job(value):
         r'[0-9a-f]{2}(?::[0-9a-f]{2}){31}', destination['fingerprint']),
         'component.backup-fingerprint')
     schedule = value['schedule']
-    closed(schedule, ('calendar', 'jitter_seconds'))
+    closed(schedule, ('calendar', 'jitter_seconds'), ('enabled',))
+    require(type(schedule.get('enabled', True)) is bool, 'component.backup-schedule')
     require(isinstance(schedule['calendar'], str) and re.fullmatch(
         r'hourly|daily|[0-2][0-9]:[0-5][0-9]', schedule['calendar'])
         and (':' not in schedule['calendar'] or int(schedule['calendar'][:2]) < 24),
@@ -92,7 +93,9 @@ def job(value):
     for row in named(value.get('clients', {})).values():
         client(row, complete=True)
     capture = value['capture']
-    closed(capture, ('pause', 'database_lock', 'influx_tokens'), ('database_live',))
+    closed(capture, ('pause', 'database_lock', 'influx_tokens'), ('database_live', 'file_views'))
+    require('file_views' not in capture or capture['file_views'] == 'zfs',
+            'component.backup-file-views')
     types.strings(capture['pause'], ids=True)
     types.strings(capture['database_lock'], ids=True)
     for row in named(capture.get('database_live', {})).values():
@@ -169,6 +172,8 @@ def bind(resolver, value, bindings=None):
                 if resolver.apps[key]['guest'] == guest_id}
         if live:
             guest['backup']['job']['capture']['database_live'] = live
+        if 'file_views' in capture:
+            guest['backup']['job']['capture']['file_views'] = capture['file_views']
         guest['backup']['job']['group'] = {'name': value['name'],
             'member': guest['backup']['job']['destination']['backup_id']}
         try:
@@ -198,6 +203,32 @@ def bind(resolver, value, bindings=None):
             'vmid': owner['vmid'], 'api_address': api['address'], 'api_port': api['port'],
             'hostname': owner['hostname']}
     group = {'name': value['name'], 'members': members}
+    if capture.get('file_views') == 'zfs':
+        group['dependencies'] = {}
+        for guest_id, guest in enrolled.items():
+            member = guest['backup']['job']['group']['member']
+            required = {enrolled[resolver.apps[relation['target']['app']]['guest']]['backup']['job']['group']['member']
+                for app in guest['backup']['applications'].values() for relation in app['databases']}
+            group['dependencies'][member] = sorted(required - {member})
+        pairs = {}
+        for app_id, app in resolver.apps.items():
+            if app['guest'] not in enrolled or app['adapter'] not in ('bitwarden','authentik'):
+                continue
+            record = enrolled[app['guest']]['backup']['applications'][app_id]
+            method, database_type = {'bitwarden':('bitwarden-attachments','mariadb'),
+                                     'authentik':('authentik-files','postgresql')}[app['adapter']]
+            require(record.get('live_capture', {}).get('database_files') == method,
+                    'component.backup-capture-binding')
+            relations = [row for row in record['databases'] if row['type'] == database_type]
+            require(len(relations) == 1, 'component.backup-database-producer')
+            target = relations[0]['target']['app']
+            database = app['settings']['settings']['database_name'] if app['adapter'] == 'bitwarden' else app['settings']['database']['name']
+            pairs[app_id] = {'method':method, 'database':database,
+                'consumer':enrolled[app['guest']]['backup']['job']['group']['member'],
+                'producer':enrolled[resolver.apps[target]['guest']]['backup']['job']['group']['member'],
+                'producer_app':target}
+        if pairs:
+            group['file_pairs'] = pairs
     backup_group.configuration(group)
     return {'schema': 'homelab-pbs-schedule-v2', 'group': group,
         'schedule': copy.deepcopy(value['schedule']), 'limits': copy.deepcopy(value['limits']),

@@ -17,6 +17,9 @@ import sys
 import uuid
 
 import backup_capture
+import backup_files
+import backup_file_export
+import backup_mosquitto
 from backup_group import failure, latest_failure, require
 import cleanup_files
 from private_io import decode_json, encoded, digest, private_directory, private_writer, read_json, regular, sync, write_new
@@ -35,7 +38,7 @@ class Engine:
         """Start a fresh bounded budget for the next native phase."""
         self.deadline = time.monotonic() + self.limits['timeout_seconds']
 
-    def run(self, argv, *, output=None, environment=None, restore=False):
+    def run(self, argv, *, output=None, environment=None, restore=False, cleanup=False):
         def bounded():
             """Set the child output-file size limit before executing a native command."""
             resource.setrlimit(resource.RLIMIT_FSIZE, (self.limits['max_bytes'], self.limits['max_bytes']))
@@ -43,7 +46,13 @@ class Engine:
         env.update(environment or {})
         require(not restore or argv[:2] == ['docker', 'compose'] and ('start' in argv or 'ps' in argv),
                 'Only restarting the admitted paused service may use the completion allowance')
-        timeout = 90 if restore else self.deadline - time.monotonic()
+        require(not cleanup or argv[:3] == ['docker','container','ls']
+                or argv[:2] == ['docker','inspect']
+                or len(argv) == 5 and argv[:4] == ['docker','container','rm','--force']
+                   and len(argv[4]) == 64 and all(char in '0123456789abcdef' for char in argv[4]),
+                'Only inspecting/removing the bound disposable container may use the cleanup allowance')
+        completion = restore or cleanup
+        timeout = 90 if completion else self.deadline - time.monotonic()
         require(timeout > 0, 'The backup operation exceeded its duration budget')
         with private_writer(self.log, append=True) as log:
             with ExitStack() as stack:
@@ -56,10 +65,10 @@ class Engine:
                         remaining = end-time.monotonic()
                         require(remaining > 0, 'The native command exceeded its operation budget')
                         try:
-                            code = child.wait(timeout=min(remaining, .25) if self.abort_stream is not None and not restore else remaining)
+                            code = child.wait(timeout=min(remaining, .25) if self.abort_stream is not None and not completion else remaining)
                             break
                         except subprocess.TimeoutExpired:
-                            if self.abort_stream is None or restore: raise
+                            if self.abort_stream is None or completion: raise
                             require(not select.select([self.abort_stream], [], [], 0)[0],
                                     'The backup coordinator disconnected or violated its command barrier')
                 except BaseException:
@@ -178,7 +187,8 @@ def ready(rows, operation, engine):
 
 
 def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrier=None,
-        backup_time=None, group_config=None, control_files=None, abort_stream=None, preflight=False):
+        backup_time=None, group_config=None, control_files=None, abort_stream=None, preflight=False,
+        file_pairs=None):
     """Publish success only after export, local manifest, upload and snapshot check."""
     os.umask(0o077)
     require(type(preflight) is bool and (not preflight or barrier is None),
@@ -199,6 +209,12 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
                     for key in ('node', 'vmid', 'hostname')), 'Bind this coordinated recovery group')
     selected = backup_capture.normalize(value)
     recipes = backup_capture.recipes(value)
+    live_files = value['job']['capture'].get('file_views') == 'zfs'
+    if live_files and not preflight:
+        import backup_file_pairs
+        backup_file_pairs.received(group_config, value['job']['group']['member'], file_pairs)
+    require(not live_files or preflight or barrier is not None,
+            'Live file capture requires the owned host-view coordinator')
     limits = value['job']['limits']
     generation = uuid.uuid4().hex if generation is None else generation
     require(isinstance(generation, str) and len(generation) == 32
@@ -247,6 +263,8 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
                     for row in existing), 'Refuse an existing or malformed selected snapshot before capture')
         inventory(selected['include'], selected['exclude'], limits)
         if control_files is not None: controls(recipes, control_files)
+        if live_files and not preflight:
+            backup_file_pairs.runtime(value, group_config, operation, engine)
         for row in recipes['pause']:
             output = operation/(row['app']+'-preflight-running.txt')
             engine.run(backup_capture.compose(row, 'ps'), output=output)
@@ -264,6 +282,8 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
         # scheduled attempt may follow a failed preflight, never replay its UUID.
         write_new(root/'PENDING', encoded({'generation': generation}))
         try:
+            stage = 'persist-live-state'
+            persistence = backup_mosquitto.prepare(value, operation, engine) if live_files else []
             stage = 'pause-services'
             # Stop only services explicitly admitted by the job, never an app peer.
             for row in recipes['pause']:
@@ -272,8 +292,10 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
                 require(len(running) == len(row['services']) and set(running) == set(row['services']), 'Do not start a previously stopped or missing service')
                 paused.append(row)
                 engine.run(backup_capture.compose(row, 'stop'))
-            if barrier is not None:
-                barrier('paused', {})
+            views = barrier('paused', {}) if barrier is not None else None
+            if live_files:
+                backup_files.bind(views, generation)
+                receipt['file_view_received_utc'] = datetime.datetime.now(datetime.timezone.utc).isoformat()
             stage = 'capture'
             for row in recipes['databases']:
                 target = payload/row['app']; private_directory(target, create=True)
@@ -283,18 +305,43 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
                     token = regular(config/('influx-'+row['app']), private=True).decode().strip()
                     require(token and not any(char in token for char in '\r\n\x00'), 'Use one private Influx token')
                     database_env = {'INFLUX_TOKEN': token}
+                if live_files and row['type'] == 'postgresql':
+                    write_new(target/'export-clock.json', encoded({'export_started_ns':time.time_ns()}))
                 engine.run(argv, output=None if output is None else target/output, environment=database_env)
                 require(any(p.is_file() and p.stat().st_size for p in target.rglob('*')),
                         'A native database producer returned no recovery data')
                 receipt['completed_databases'].append(row['app'])
-            receipt['selected'] = inventory(selected['include'], selected['exclude'], limits)
-            engine.run(backup_capture.archive(selected, payload/'configuration-and-state.tar'))
+            produced = {}
+            if live_files:
+                produced = backup_file_pairs.produce(value, group_config, payload, engine.deadline)
+                pairing = backup_file_pairs.verify(value, group_config, views, file_pairs)
+            archive = payload/'configuration-and-state.tar'
+            if live_files:
+                with backup_file_export.prepare(value, views, operation, generation, engine) as exports:
+                    expanded = {**selected, 'exclude': sorted(set(selected['exclude']+exports['exclude']))}
+                    viewed = [{**row, 'path': str(backup_files.locate(views,row['path']))} for row in selected['include']]
+                    exclusions = [str(Path(backup_files.owning(views,path)['view'])/
+                                      Path(path).relative_to(backup_files.owning(views,path)['path']))
+                                  for path in expanded['exclude']]
+                    receipt['selected'] = inventory(viewed, exclusions, limits)
+                    for argv in backup_files.commands(expanded, views, archive):
+                        engine.run(argv)
+                    for argv in exports['replacements']:
+                        engine.run([str(archive) if arg == '{archive}' else arg for arg in argv])
+                    write_new(payload/'live-capture.json', encoded({'views': views,
+                        'file_view_received_utc': receipt['file_view_received_utc'], 'exports':exports['exports'],
+                        'persistence': persistence,
+                        'database_file_pairs':pairing,
+                        'memory_only_state_captured': False, 'distributed_transaction':False}))
+            else:
+                receipt['selected'] = inventory(selected['include'], selected['exclude'], limits)
+                engine.run(backup_capture.archive(selected, archive))
             # Include exact source ownership, consistency classifications and database relationships.
             write_new(payload/'inventory.json', encoded(value))
             data_manifest = encoded(manifest(payload, limits))
             data_sha = digest(data_manifest)
             write_new(payload/'data-manifest.json', data_manifest)
-            if barrier is not None:
+            if barrier is not None and not live_files:
                 barrier('captured', {'data_manifest_sha256': data_sha})
         finally:
             failures = []
@@ -312,10 +359,15 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
             require(not failures, 'A paused service did not restart; preserve backup and service evidence')
             paused.clear()
         stage = 'verify-resumed-services'
+        # Live capture has no shared pause window. The one admitted exception
+        # resumes locally before waiting for host-view cleanup or any peer.
+        if barrier is not None and live_files:
+            barrier('captured', {'data_manifest_sha256': data_sha, 'file_pairs':produced})
         if barrier is not None:
             import backup_group
             group = barrier('resumed', {})
-            backup_group.received_set(group_config, generation, backup_time, group)
+            backup_group.received_set(group_config, generation, backup_time, group,
+                                      member=value['job']['group']['member'])
             require(group['members'][value['job']['group']['member']]['data_manifest_sha256'] == data_sha
                     and {key: group['members'][backup_id][key] for key in ('server', 'port', 'datastore', 'namespace')}
                         == {**{key: dest[key] for key in ('server', 'port', 'datastore')}, 'namespace': namespace},
@@ -363,7 +415,7 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
             archive_readback_verified=True, recovery_envelope_sha256=digest(wrapped),
             recovery_public_fingerprint=value['job']['recovery_public_key']['fingerprint'],
             restore_verified=False, cross_guest_transaction=False,
-            coordinated_window=barrier is not None, data_manifest_sha256=data_sha)
+            coordinated_window=barrier is not None and not live_files, data_manifest_sha256=data_sha)
         write_new(operation/'complete.json', encoded(receipt))
         # Keep earlier custody records and any failed capture payload. Remote
         # history, pruning and retention belong to the separate PBS server owner.
@@ -383,7 +435,7 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
 def controls(recipes, expected):
     """Do not stop/start a foreign or edited Compose control file."""
     from private_io import sha
-    paths = {row[key] for row in recipes['pause'] for key in ('file', 'overlay') if key in row}
+    paths = {row[key] for row in recipes['controls'] for key in ('file', 'overlay') if key in row}
     require(isinstance(expected, dict) and set(expected) == paths, 'Bind all selected Compose control files')
     for path, digest in expected.items():
         info = Path(path).lstat()
@@ -408,7 +460,9 @@ def serve(value, incoming, outgoing, *, runner=run, receive=None):
     import backup_group
     receive = backup_group.message if receive is None else receive
     begin = receive(incoming, timeout=60)
-    require(set(begin) == {'action', 'generation', 'backup_time', 'group', 'inventory_sha256', 'lease_seconds', 'controls'}
+    expected = {'action', 'generation', 'backup_time', 'group', 'inventory_sha256', 'lease_seconds', 'controls'}
+    if value['job']['capture'].get('file_views') == 'zfs': expected.add('file_pairs')
+    require(set(begin) == expected
             and begin['action'] == 'begin' and type(begin['lease_seconds']) is int
             and 1 <= begin['lease_seconds'] <= 3*86400+180*1024+300, 'Bind the coordinated worker invocation')
     backup_group.configuration(begin['group'])
@@ -425,12 +479,15 @@ def serve(value, incoming, outgoing, *, runner=run, receive=None):
         timeout = (pause_deadline-time.monotonic() if stage in ('paused', 'captured') else begin['lease_seconds'])
         command = receive(incoming, timeout=timeout)
         fields = {'action', 'generation'} | ({'group'} if expected == 'upload' else set())
+        if expected == 'capture' and value['job']['capture'].get('file_views') == 'zfs':
+            fields.add('views')
         require(set(command) == fields and command['action'] == expected
                 and command['generation'] == begin['generation'], 'Preserve the ordered backup barriers')
         if expected == 'pause': pause_deadline = time.monotonic()+value['job']['limits']['timeout_seconds']
-        return command.get('group')
+        return command.get('views') if expected == 'capture' else command.get('group')
     return runner(value, generation=begin['generation'], backup_time=begin['backup_time'], barrier=barrier,
-                  group_config=begin['group'], control_files=begin['controls'], abort_stream=incoming)
+                  group_config=begin['group'], control_files=begin['controls'], abort_stream=incoming,
+                  **({'file_pairs':begin['file_pairs']} if 'file_pairs' in begin else {}))
 
 
 def main():

@@ -143,3 +143,7 @@ Check that the PBS datastore/namespace objects match the source, each guest has 
 On a repeated CD, confirm the same identities and key fingerprints remain. If a remote token exists but its saved secret is missing, stop that enrollment and preserve the record for explicit recovery. Do not regenerate encryption keys or replay credential creation to clear the error.
 
 Continue with [the first scheduled backup and isolated restore](operations.md). Only those tests, together with maintenance and alerting, establish readiness for unattended operation.
+
+## Select live capture
+
+For backups that leave applications running, follow the [live capture contract](../reference/live-backup.md) and its [restricted host prerequisite](../../proxmox/bootstrap/BACKUP-FILE-VIEWS.md). Select compatible library methods and keep `backup.job.schedule.enabled: false` through controlled capture/readback and isolated restore qualification. Only CloudBeaver may retain an explicitly authorised short pause. Enable the unchanged nightly schedule through CD after acceptance; profile selection or a version probe alone is not a recovery test.

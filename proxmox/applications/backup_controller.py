@@ -96,7 +96,7 @@ def controls(cfg):
     receipt = read_json(component_current.owner_path(
         Path(cfg['paths']['state_root'])/str(cfg['guest']['vmid'])), private=True)
     selected = {}
-    for row in backup_capture.recipes(cfg['app']['backup'])['pause']:
+    for row in backup_capture.recipes(cfg['app']['backup'])['controls']:
         selected[row['file']] = sha(Path(cfg['deployment']['input_directory'])/Path(row['file']).name)
         if 'overlay' in row:
             proofs = [proof for proof in receipt['phase_inputs'].values() if proof is not None and proof['app'] == row['app']]
@@ -119,9 +119,10 @@ def command(cfg):
 
 class Exchange:
     """Concurrent bounded pipe I/O; a silent or partial peer cannot freeze others."""
-    def __init__(self, peers, generation, deadline):
+    def __init__(self, peers, generation, deadline, cancel=None):
         """Bind peer pipes and their shared operation deadline."""
         self.peers, self.generation, self.deadline = peers, generation, deadline
+        self.cancel = cancel
         for peer in peers.values():
             os.set_blocking(peer.stdin.fileno(), False); os.set_blocking(peer.stdout.fileno(), False)
 
@@ -135,9 +136,13 @@ class Exchange:
                 selected.register(peer.stdin if outgoing is not None else peer.stdout,
                     selectors.EVENT_WRITE if outgoing is not None else selectors.EVENT_READ, name)
             while selected.get_map():
+                if self.cancel is not None and self.cancel.is_set():
+                    raise InterruptedError('The backup coordinator was interrupted')
                 remaining = self.deadline-time.monotonic()
                 require(remaining > 0, 'The coordinated backup exceeded its total deadline')
-                events = selected.select(remaining)
+                events = selected.select(min(remaining, .25) if self.cancel is not None else remaining)
+                if not events and self.cancel is not None:
+                    continue
                 require(events, 'A recovery peer exceeded the coordinator lease')
                 for key, _ in events:
                     name = key.data; stream = key.fileobj
@@ -157,6 +162,8 @@ class Exchange:
                             value = backup_group.message(io.BytesIO(buffers[name]))
                             fields = {'stage', 'generation', 'member'} | ({'data_manifest_sha256'}
                                 if stage in ('captured', 'uploaded') else set())
+                            if stage == 'captured' and self.cancel is not None:
+                                fields.add('file_pairs')
                             require(set(value) == fields and value['stage'] == stage
                                     and value['generation'] == self.generation and value['member'] == name,
                                     'Preserve ordered, complete, correctly owned recovery barriers')
@@ -190,6 +197,12 @@ def run(path, *, launch=subprocess.Popen, admission=admit, member=None):
     value = schedule(read_json(path, private=True)); group = value['group']
     if member is not None:
         require(member in group['members'], 'Select a declared backup member')
+        if 'dependencies' in group:
+            require(not group['dependencies'][member], 'A single live member must have no external database dependencies')
+            group = {**group, 'dependencies': {member: []}}
+            # Pair consumers require an external database and cannot pass the
+            # single-member admission above. Producers need no consumer index.
+            group.pop('file_pairs', None)
         group = {**group, 'members': {member: group['members'][member]}}
     deployment_state.bootstrap_closed()
     peers = {}; holds = {}
@@ -211,8 +224,8 @@ def run(path, *, launch=subprocess.Popen, admission=admit, member=None):
             backup_readiness.verify(value, admitted)
         else:
             selected = backup_capture.recipes(admitted[member][0]['app']['backup'])
-            require(not selected['pause'] and selected['databases']
-                    and all(row['type'] == 'mariadb' and 'live_schemas' in row for row in selected['databases']),
+            require('dependencies' in group or (not selected['pause'] and selected['databases']
+                    and all(row['type'] == 'mariadb' and 'live_schemas' in row for row in selected['databases'])),
                     'Member-only capture requires the live MariaDB producer without service pauses')
             backup_readiness.verify(value, admitted, member=member)
         root = Path(scopes[0][0]); private_directory(root)
@@ -225,8 +238,18 @@ def run(path, *, launch=subprocess.Popen, admission=admit, member=None):
             budgets = [cfg['app']['backup']['job']['limits']['timeout_seconds'] for cfg, _ in admitted.values()]
             lease = 3*max(budgets)+180*sum(len(cfg['app']['backup']['job']['capture']['pause'])
                 for cfg, _ in admitted.values())+300
+            if 'dependencies' in group:
+                import backup_live_controller
+                lease = backup_live_controller.budget(group, admitted)
             require(lease <= 3*86400+180*1024+300, 'Bound the total recovery group interruption budget')
             deadline = time.monotonic()+lease
+            if 'dependencies' in group:
+                require(all(cfg['app']['backup']['job']['capture'].get('file_views') == 'zfs'
+                            for cfg, _ in admitted.values()), 'Deploy the complete live file-view policy')
+                stage = 'live-members'
+                backup_live_controller.run(group, admitted, generation, stamp, operation, holds,
+                                           deadline, lease, launch=launch)
+                return {'status': 'passed', 'generation': generation, 'restore_verified': False}
             for name, (cfg, _) in admitted.items():
                 log = opened.enter_context(private_writer(operation/(name+'.log'), exclusive=True))
                 peers[name] = launch(command(cfg), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
@@ -344,7 +367,10 @@ def installation(value):
                 'NeedDaemonReload': 'no'}, 'Use only the loaded declared user unit')
     timer = backup_user.show(expected['name']+'.timer', ['ActiveState', 'UnitFileState'],
         scope='user', environment=actor['environment'])
-    require(timer == {'ActiveState': 'active', 'UnitFileState': 'enabled'}, 'Keep the declared user timer enabled')
+    wanted = ({'ActiveState': 'active', 'UnitFileState': 'enabled'}
+              if value['schedule'].get('enabled', True)
+              else {'ActiveState': 'inactive', 'UnitFileState': 'disabled'})
+    require(timer == wanted, 'Keep the declared user timer state')
 
 
 def main():

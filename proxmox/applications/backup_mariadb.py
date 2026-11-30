@@ -154,7 +154,8 @@ def export(target, expected, datadir, timeout):
         query = target/'inventory.jsonl'
         command([*CLIENT, '--execute', INVENTORY], query, guard, datadir, deadline)
         metadata = inventory(regular(query, private=True, limit=16*1024**2), expected, datadir)
-        command([*DUMP, '--single-transaction', '--quick', '--routines', '--events', '--triggers',
+        metadata['export_started_ns'] = time.time_ns()
+        command([*DUMP, '--single-transaction', '--quick', '--complete-insert', '--routines', '--events', '--triggers',
                  '--databases', *metadata['schemas']], target/'applications.sql', guard, datadir, deadline)
         write_new(target/'plugins.sql', plugins_sql(metadata['plugins']))
         command([*DUMP, '--replace', '--system=users,udfs,servers,timezones'], target/'system.sql', guard, datadir, deadline)
