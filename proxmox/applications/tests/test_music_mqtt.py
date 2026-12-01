@@ -31,21 +31,14 @@ def settings():
 
 
 class MusicTests(unittest.TestCase):
-    def test_retained_official_providers_remain_readonly_and_closed(self):
-        observed=('wikipedia','loudness_analysis','playlist_metadata','itunes_artwork',
-                  'radio_playlist','recommendations','sendspin_source',
-                  'lastfm_recommendations','ambient_sounds','spotify_connect')
+    def test_live_provider_selection_remains_app_owned_and_readonly(self):
+        observed=('spotify_connect','filesystem','future_provider')
         value=settings()
         value['providers'].update({f'retained-{name}':{'domain':name,'enabled':True,
             'values':{'retained_credential':'never-output'}} for name in observed})
         original=copy.deepcopy(value)
         music.validate_settings(value,'198.18.100.241')
         self.assertEqual(value,original)
-        for domain in ('unreviewed_custom_provider','filesystem'):
-            changed=copy.deepcopy(value)
-            changed['providers']['unreviewed']={'domain':domain,'enabled':True}
-            with self.subTest(domain=domain),self.assertRaisesRegex(ValueError,'reviewed existing'):
-                music.validate_settings(changed,'198.18.100.241')
         changed=copy.deepcopy(value)
         changed['core']['streams']['values']['bind_ip']='198.18.25.31'
         with self.assertRaisesRegex(ValueError,'UI and player listeners'):
@@ -58,7 +51,7 @@ class MusicTests(unittest.TestCase):
             self.assertEqual(output.getvalue(),'Music Assistant startup held; inspect retained state privately\n')
 
 
-    def test_retained_settings_refuse_fresh_onboarding_wrong_listeners_or_new_capabilities(self):
+    def test_retained_settings_refuse_fresh_onboarding_wrong_listeners_or_malformed_state(self):
         original=settings();music.validate_settings(original,'198.18.100.241')
         for transform in [lambda v:None,lambda v:v.update(server_id=None),lambda v:v.update(server_id=''),
                 lambda v:v.update(onboard_done=False),
@@ -66,8 +59,7 @@ class MusicTests(unittest.TestCase):
                 lambda v:v['core']['streams']['values'].update(publish_ip='198.18.25.31'),
                 lambda v:v.update(providers=[]),lambda v:v.update(providers={}),
                 lambda v:v.update(providers={str(i):{'domain':'spotify'}for i in range(129)}),
-                lambda v:v.update(providers={'bad':None}),
-                lambda v:v.update(providers={'bad':{'domain':'filesystem'}})]:
+                lambda v:v.update(providers={'bad':None})]:
             value=copy.deepcopy(original);result=transform(value)
             with self.subTest(change=str(transform)),self.assertRaises(ValueError):
                 music.validate_settings(None if result is None and value==original else value,'198.18.100.241')

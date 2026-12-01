@@ -6,12 +6,6 @@ import os
 from pathlib import Path
 import stat
 
-PROVIDERS = {'fanarttv', 'builtin', 'musicbrainz', 'theaudiodb', 'player_group',
-             'hass', 'apple_music', 'spotify', 'airplay', 'builtin_player',
-             'chromecast', 'lrclib', 'universal_player', 'sync_group', 'sendspin',
-             'coverartarchive', 'dlna', 'party', 'wikipedia', 'loudness_analysis',
-             'playlist_metadata', 'itunes_artwork', 'radio_playlist', 'recommendations',
-             'sendspin_source', 'lastfm_recommendations', 'ambient_sounds', 'spotify_connect'}
 DATA = Path('/srv/homelab/data/music-assistant/data')
 
 
@@ -58,7 +52,7 @@ def configure_service(service, selected, *, data_root=None, stream_address=None)
 
 
 def validate_settings(settings, selected, stream_address=None):
-    """Check retained identity, providers and separately selected socket roles."""
+    """Check retained identity, state structure and selected socket roles."""
     selected = address(selected)
     stream = selected if stream_address is None else address(stream_address)
     if (not isinstance(settings, dict) or not isinstance(settings.get('server_id'), str)
@@ -73,9 +67,8 @@ def validate_settings(settings, selected, stream_address=None):
         raise ValueError('Review the retained Music Assistant UI and player listeners before startup')
     providers = settings.get('providers')
     if (not isinstance(providers, dict) or not providers or len(providers) > 128
-            or any(not isinstance(value, dict) or value.get('enabled', True)
-                   and value.get('domain') not in PROVIDERS for value in providers.values())):
-        raise ValueError('Retain only the reviewed existing Music Assistant providers')
+            or any(not isinstance(value, dict) for value in providers.values())):
+        raise ValueError('Preserve the structured Music Assistant provider configuration')
 
 
 def read_file(path, limit, *, directory_fd=None):
