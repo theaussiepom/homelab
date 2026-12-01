@@ -338,6 +338,11 @@ def _winet(app, compose_file):
     return [_row('WiNet broker and inverter availability',['python3','-c',code],'"healthy": true')]
 
 
+def _windfront(app, compose_file):
+    return [_row('WindFront static UI responds', _compose_exec(app, compose_file, 'windfront',
+                 'wget', '-q', '-O', '-', 'http://127.0.0.1:8080/'), '<!doctype html>')]
+
+
 def _zigbee2mqtt(app, compose_file):
     return [_row('Zigbee frontend and preserved network configuration',
                  component_app_hooks.zigbee_argv(app, 'health'), '"healthy": true')]
@@ -353,6 +358,7 @@ def _renovate(app, compose_file):
 HANDLERS.update({'renovate':_renovate,'authentik':_authentik,'traefik':_traefik,'cloudbeaver':_cloudbeaver,'bitwarden':_bitwarden,
           'pegaprox':_pegaprox,'zabbix':_zabbix,'mqtt':_mqtt,'mqtt_explorer':_mqtt_explorer,
           'music_assistant':_music_assistant,'scrypted':_scrypted,'winet':_winet,'zigbee2mqtt':_zigbee2mqtt})
+HANDLERS['windfront'] = _windfront
 ADAPTERS.update(HANDLERS)
 
 

@@ -6,6 +6,7 @@ maps supply persistent runtime names; no site allocation belongs in this table.
 import re
 
 ADAPTERS = {
+    'windfront': {'services': ('windfront',), 'networks': ('default',), 'native': ()},
     'renovate': {'services': ('renovate',), 'networks': ('default',), 'native': ()},
     'homeassistant': {'services': ('homeassistant',), 'networks': (), 'native': ()},
     'node_red': {'services': ('node_red',), 'networks': (), 'native': ()},
@@ -36,6 +37,7 @@ ADAPTERS = {
 # rendering; selected input preparation checks actual emitted files against the
 # same authority. Neither caller accepts authored filenames or directory mounts.
 RUNTIME_FILES = {
+    'windfront': {'windfront-nginx.conf'},
     'renovate': {'config.js'},
     'authentik': {'authentik-secret-key', 'postgresql-password', 'smtp-password'},
     'traefik': {'traefik.yml', 'shared.yml', 'pve-ca.pem', 'cloudflare-dns-token'},

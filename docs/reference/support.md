@@ -30,6 +30,7 @@ This table describes the framework adapters. It does not establish that every li
 | influxdb | Native packages/systemd | Requires the fixed native account and ownership of data and configuration. Does not automatically create organizations or buckets. |
 | bitwarden | Compose | Retained only. Verifies the existing environment, installation, database and data identities, and uses the normal declared image. |
 | zigbee2mqtt | Compose | Retained only, with one managed serial coordinator. First-time commissioning is rejected. |
+| windfront | Compose | Fresh stateless shared UI with a finite list of existing HTTP Zigbee API peers. Separate projects and sockets support repeated instances. It never commissions or restarts a coordinator; see [WindFront](windfront.md). |
 | music_assistant | Compose host network | Retained only. Requires existing /data, the specified process and listeners, a public HTTPS connection and its own HTTPS origin. |
 | scrypted | Compose host network | Starts prepared local configuration/database and an exact NFS recording bind. Empty installation and automatic restore are unsupported. The startup guard requires software decoding, keeps user0:0 and maps no graphics devices. First guest creation precedes separately authorised NAS bind commissioning; later CD retains its exact mount identity. |
 | pegaprox | Compose | Requires an existing database key and data, plus a trusted private proxy. Optional [native OIDC](pegaprox-oidc.md) uses a separately provisioned management API token. Does not permit arbitrary backend publication. |

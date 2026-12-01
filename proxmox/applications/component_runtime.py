@@ -597,6 +597,26 @@ def _winet(app, guest):
     return {'winet': service}
 
 
+def _windfront(app, guest):
+    import windfront
+    require(not app.get('storage_paths') and not app.get('devices'),
+            'WindFront owns no coordinator or persistent application data')
+    service = _service(app, 'windfront', guest)
+    require(not service.get('cap_drop') and service.get('security_opt') == ['no-new-privileges:true']
+            and not service.get('read_only') and 'user' not in service and not service.get('cap_add'),
+            'Keep the upstream WindFront process and standard container capabilities')
+    require(len(app['listeners']) == 1 and all(row['service'] == 'windfront'
+            and row['namespace'] == 'app-network' and row['protocol'] == 'tcp'
+            and row['port'] == 8080 and row['bind'] == 'wildcard' for row in app['listeners'].values()),
+            'Bind the WindFront HTTP listener')
+    service['environment'].update(windfront.environment(app['settings']))
+    service['volumes'] = [_runtime_mount(app, 'windfront-nginx.conf', '/etc/nginx/nginx.conf')]
+    service['ports'] = _ports(app, 'windfront')
+    service['healthcheck'] = {'test': ['CMD', 'wget', '-q', '-O', '/dev/null', 'http://127.0.0.1:8080/'],
+        'interval': '10s', 'timeout': '5s', 'retries': 6, 'start_period': '15s'}
+    return {'windfront': service}
+
+
 def _zigbee2mqtt(app, guest):
     require(app['lifecycle'] == 'retained', 'Fresh Zigbee commissioning is not implemented')
     selected = zigbee_runtime.validate(app['settings'])
@@ -799,7 +819,7 @@ def _renovate(app, guest):
 
 
 HANDLERS = {'renovate': _renovate, 'unbound': _unbound, 'pihole': _pihole, 'music_assistant': _music_assistant, 'scrypted': _scrypted, 'homeassistant': _homeassistant, 'mqtt': _mqtt, 'authentik': _authentik, 'cloudbeaver': _cloudbeaver, 'mqtt_explorer': _mqtt_explorer, 'zabbix': _zabbix, 'node_red': _node_red, 'winet': _winet, 'zigbee2mqtt': _zigbee2mqtt,
-            'bitwarden': _bitwarden, 'pegaprox': _pegaprox, 'traefik': _traefik}
+            'bitwarden': _bitwarden, 'pegaprox': _pegaprox, 'traefik': _traefik, 'windfront': _windfront}
 
 
 def compositions(cfg):
