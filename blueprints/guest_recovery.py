@@ -251,6 +251,8 @@ def run(stack, site, disabled, mode, *, guest=None, result=None, baseline='last_
     if mode == 'pending':
         import authentik_forward
         authentik_forward.requested(site, guest, packets[guest], configuration(packets[guest]), environment, target)
+        import windfront_forward
+        windfront_forward.requested(site, guest, packets[guest], configuration(packets[guest]), environment)
     rows = operations({guest: packets[guest]}, pending=mode == 'pending', environment=environment)
     passed = mode == 'finish' and result == 'success'
     require(not passed or bool(rows), 'Guest success requires its completed deployment candidate')

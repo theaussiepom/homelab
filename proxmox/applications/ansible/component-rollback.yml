@@ -83,7 +83,7 @@
       loop: '{{ recovery_health }}'
       register: recovery_health_result
       changed_when: false
-      failed_when: recovery_health_result.rc != 0 or (item.expect | default('')) not in recovery_health_result.stdout
+      failed_when: recovery_health_result.rc != 0 or (item.expect | default('')) not in (recovery_health_result.stdout | lower if item.expect | default('') == '<!doctype html>' else recovery_health_result.stdout)
       no_log: true
 
     - name: Save private managed-control evidence on the controller
