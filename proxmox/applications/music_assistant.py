@@ -11,7 +11,7 @@ PROVIDERS = {'fanarttv', 'builtin', 'musicbrainz', 'theaudiodb', 'player_group',
              'chromecast', 'lrclib', 'universal_player', 'sync_group', 'sendspin',
              'coverartarchive', 'dlna', 'party', 'wikipedia', 'loudness_analysis',
              'playlist_metadata', 'itunes_artwork', 'radio_playlist', 'recommendations',
-             'sendspin_source', 'lastfm_recommendations', 'ambient_sounds'}
+             'sendspin_source', 'lastfm_recommendations', 'ambient_sounds', 'spotify_connect'}
 DATA = Path('/srv/homelab/data/music-assistant/data')
 
 

@@ -340,7 +340,7 @@ def _winet(app, compose_file):
 
 def _windfront(app, compose_file):
     return [_row('WindFront static UI responds', _compose_exec(app, compose_file, 'windfront',
-                 'wget', '-q', '-O', '-', 'http://127.0.0.1:8080/'), '<!doctype html>')]
+                 'wget', '-q', '-O', '-', 'http://127.0.0.1:8080/'), '<!DOCTYPE html>')]
 
 
 def _zigbee2mqtt(app, compose_file):

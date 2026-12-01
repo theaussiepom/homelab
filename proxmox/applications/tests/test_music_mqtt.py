@@ -31,10 +31,10 @@ def settings():
 
 
 class MusicTests(unittest.TestCase):
-    def test_retained_official_2_10_9_providers_remain_readonly_and_closed(self):
+    def test_retained_official_providers_remain_readonly_and_closed(self):
         observed=('wikipedia','loudness_analysis','playlist_metadata','itunes_artwork',
                   'radio_playlist','recommendations','sendspin_source',
-                  'lastfm_recommendations','ambient_sounds')
+                  'lastfm_recommendations','ambient_sounds','spotify_connect')
         value=settings()
         value['providers'].update({f'retained-{name}':{'domain':name,'enabled':True,
             'values':{'retained_credential':'never-output'}} for name in observed})

@@ -17,6 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import component_runtime
 import windfront
 from test_windfront import descriptor
+import component_checks
 
 # linux/amd64 child of the published 2.15.5 index b7faccac4e0d... .
 IMAGE = 'ghcr.io/nerivec/zigbee2mqtt-windfront@sha256:d24f026230b0f64b1f11604ea13eb123c8a3e232aaa387752d294a85a1920b5c'
@@ -138,6 +139,10 @@ def main():
                    *environment, IMAGE)
             created.append(ui)
             receipt['checks'] = json.loads(docker('exec', backend, 'python3', '-B', script, '--inside', 'client'))
+            readiness, = component_checks.checks(app, {}, compose_file='/opt/homelab-app/compose-ui.yml')
+            response = docker('exec', ui, *readiness['argv'][7:])
+            assert readiness['expect'] in response, 'Generated readiness marker is absent from the actual UI'
+            receipt['generated_readiness_passed'] = True
             assets = docker('exec', ui, 'sh', '-c', 'cat /usr/share/nginx/html/assets/envs*.js')
             assert 'Floor one,Floor two' in assets and 'source-0/api,source-1/api' in assets
             receipt['public_assets_substituted'] = True
