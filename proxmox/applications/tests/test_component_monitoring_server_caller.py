@@ -249,7 +249,7 @@ class MonitoringTaskOrderTests(unittest.TestCase):
   reconcile,row=self.one(rows,lambda r:r.get('ansible.builtin.include_tasks')=='tasks/component-compose.yml')
   health,check=self.one(rows,lambda r:r.get('register')=='component_health');self.assertLess(reconcile,health);self.assertTrue(check['no_log'])
   from jinja2 import Environment
-  failed=Environment().compile_expression(check['failed_when'])
+  failed=Environment(autoescape=True).compile_expression(check['failed_when'])
   for rc,output,rejected in [(0,'READY',False),(0,'ready',True),(1,'READY',True)]:
    self.assertEqual(failed(item={'expect':'READY'},component_health={'rc':rc,'stdout':output}),rejected)
   _,storage=self.one(rows,lambda r:r.get('ansible.builtin.include_tasks')=='tasks/monitoring-storage.yml')

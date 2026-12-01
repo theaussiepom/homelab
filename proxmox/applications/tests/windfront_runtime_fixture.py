@@ -147,7 +147,7 @@ def main():
                                        ('component-rollback.yml', 'recovery_health_result')]:
                 tasks = yaml.safe_load((Path(__file__).resolve().parents[1]/'ansible'/filename).read_text())[0]['tasks']
                 task, = [task for task in tasks if task.get('register') == register]
-                failed = Environment().compile_expression(task['failed_when'])
+                failed = Environment(autoescape=True).compile_expression(task['failed_when'])
                 assert not failed(item=readiness, **{register: {'rc': 0, 'stdout': response}}), 'Actual UI fails the production readiness condition'
             receipt['generated_readiness_passed'] = True
             assets = docker('exec', ui, 'sh', '-c', 'cat /usr/share/nginx/html/assets/envs*.js')

@@ -27,7 +27,7 @@ class NativeReadinessUnitTests(unittest.TestCase):
                                    ('component-rollback.yml', 'recovery_health_result')]:
             tasks = yaml.safe_load((FRAMEWORK/'proxmox/applications/ansible'/filename).read_text())[0]['tasks']
             task, = [task for task in tasks if task.get('register') == register]
-            failed = Environment().compile_expression(task['failed_when'])
+            failed = Environment(autoescape=True).compile_expression(task['failed_when'])
             for expect, output, rc, rejected in [
                 ('<!doctype html>', '<!DOCTYPE html><html>', 0, False),
                 ('<!doctype html>', '<!doctype html><html>', 0, False),
