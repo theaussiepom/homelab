@@ -154,7 +154,10 @@ class BitwardenStartPolicyTests(unittest.TestCase):
         self.assertTrue(peer.no_log); self.assertIs(peer.changed_when, False)
         health = self.one(list(tasks(self.play.tasks)), 'Check this application')
         self.assertTrue(health.no_log); self.assertIs(health.changed_when, False)
-        self.assertEqual(health.failed_when, "component_health.rc != 0 or (item.expect | default('')) not in component_health.stdout")
+        from jinja2 import Environment
+        failed = Environment().compile_expression(health.failed_when)
+        for rc, output, rejected in [(0, 'READY', False), (0, 'ready', True), (1, 'READY', True)]:
+            self.assertEqual(failed(item={'expect': 'READY'}, component_health={'rc': rc, 'stdout': output}), rejected)
         for name in ('Install only the selected private environment', 'Install selected runtime files',
                      'Keep the factory-password frontend guest-local until configuration'):
             self.assertTrue(self.one(self.rows, name).no_log)

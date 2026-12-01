@@ -247,7 +247,11 @@ class MonitoringTaskOrderTests(unittest.TestCase):
  def test_reconcile_checks_health_only_after_monitoring_configure_and_separate_storage_owner(self):
   rows=yaml.safe_load((self.ROOT/'component-reconcile.yml').read_text())[0]['tasks']
   reconcile,row=self.one(rows,lambda r:r.get('ansible.builtin.include_tasks')=='tasks/component-compose.yml')
-  health,check=self.one(rows,lambda r:r.get('register')=='component_health');self.assertLess(reconcile,health);self.assertTrue(check['no_log']);self.assertEqual(check['failed_when'],"component_health.rc != 0 or (item.expect | default('')) not in component_health.stdout")
+  health,check=self.one(rows,lambda r:r.get('register')=='component_health');self.assertLess(reconcile,health);self.assertTrue(check['no_log'])
+  from jinja2 import Environment
+  failed=Environment().compile_expression(check['failed_when'])
+  for rc,output,rejected in [(0,'READY',False),(0,'ready',True),(1,'READY',True)]:
+   self.assertEqual(failed(item={'expect':'READY'},component_health={'rc':rc,'stdout':output}),rejected)
   _,storage=self.one(rows,lambda r:r.get('ansible.builtin.include_tasks')=='tasks/monitoring-storage.yml')
   self.assertEqual(storage['when'],"component_application.adapter == 'postgresql' and app.monitoring.storage_password_file is defined")
 
