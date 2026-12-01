@@ -66,3 +66,23 @@ Use forward recovery when a retained Authentik release chain has started an inte
 Place `authentik-forward.json` at the root of the private site. It takes three fields. `guest` selects the dedicated Authentik guest. `operation` is the failed `ordinary-<run>-<attempt>` directory name. `hold_sha256` is the SHA-256 digest of the original hold bytes. Keep the compiled guest and the reviewed release chain identical to the failed selection. An approved framework correction may change the deployment implementation.
 
 The ordinary guest job takes its existing lock and verifies the prior owner, settled infrastructure, original app payload and schema-transition marker. For legacy stages, the release hook checks Redis health, image and service hash separately before accepting the two application containers started with `--no-deps`. It resumes from the guest's existing journal and compares the registration fingerprint and migrations at every checkpoint. The guest job applies the declared monitoring and backup configurations, verifies the current installation, and only then releases the matching hold. The normal deployment and final web checks follow. A stale approval cannot release a later hold.
+
+## Complete a held first WindFront installation
+
+An existing Traefik guest may have installed its first stateless WindFront UI but failed its readiness check before configuring monitoring and backups. After correcting the check and verifying the running UI, obtain operator approval for the exact guest, failed operation and hold digest. This recovery verifies the applications already running and completes only the two skipped agent phases. It does not run application deployment, restart applications, open pairing, change a Zigbee backend or capture a backup.
+
+Place `windfront-forward.json` at the private site root in protected main. This closed object has three required string fields: `guest` selects the existing guest, `operation` selects its `ordinary-<run>-<attempt>` directory, and `hold_sha256` is the 64-character lowercase SHA-256 digest of the original hold. For example, the following synthetic ticket selects one reviewed operation; replace every value with its inspected binding before deployment:
+
+```json
+{
+  "guest": "edge",
+  "operation": "ordinary-12345-1",
+  "hold_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+```
+
+Keep the compiled guest, all application payloads and credential inputs identical to the held installation. Only the reviewed implementation may change. Route retirement or other configuration changes follow in a separate ordinary deployment after recovery. The guest must have a genuine previous owner with Traefik as its only app, exactly one added fresh WindFront app with no data or devices, completed earlier phases, and neither monitoring nor backup phase started. Both agents must already belong to the previous guest configuration. Monitoring ownership and every agent credential byte must remain unchanged. The original rollback-limit record must match exactly the UI's added managed files. First guest installation, other new apps, removed apps, uncertain writers, changed infrastructure or missing evidence remain unsupported.
+
+Under the normal guest locks, protected CD verifies a no-op OpenTofu plan, every selected managed file and image, and application health before applying agent configuration. Each agent gets a separate immutable start and completion record. A started agent without a proven completion retains the hold for engineering review; later CD cannot silently replay it. Proven agent completions are verified rather than applied again. Full current-main reconciliation then verifies application controls, agents and routes, records a distinct reconciled owner and releases only the matching hold. The failed operation and its original checkpoints remain unchanged. An absent, spent or already-published ticket cannot authorize a different hold.
+
+Source regressions cover exact approval binding, changed inputs and phases, read-only admission failures, agent interruption and completion reuse. These checks establish the control flow, not live service continuity. Record protected-CD results and fresh container/backend continuity separately. Remove the spent private ticket after successful recovery.

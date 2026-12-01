@@ -20,6 +20,25 @@ def case(adapter):return modernize(FIXTURE['cases'][adapter])
 
 
 class NativeReadinessUnitTests(unittest.TestCase):
+    def test_production_health_conditions_only_fold_the_html_doctype_marker(self):
+        import yaml
+        from jinja2 import Environment
+        for filename, register in [('component-reconcile.yml', 'component_health'),
+                                   ('component-rollback.yml', 'recovery_health_result')]:
+            tasks = yaml.safe_load((FRAMEWORK/'proxmox/applications/ansible'/filename).read_text())[0]['tasks']
+            task, = [task for task in tasks if task.get('register') == register]
+            failed = Environment(autoescape=True).compile_expression(task['failed_when'])
+            for expect, output, rc, rejected in [
+                ('<!doctype html>', '<!DOCTYPE html><html>', 0, False),
+                ('<!doctype html>', '<!doctype html><html>', 0, False),
+                ('<!doctype html>', '<html>not a doctype', 0, True),
+                ('<!doctype html>', '<!DOCTYPE html>', 1, True),
+                ('READY', 'ready', 0, True), ('READY', 'READY', 0, False),
+                ('', '', 0, False), ('', '', 1, True),
+            ]:
+                with self.subTest(filename=filename, expect=expect, output=output, rc=rc):
+                    self.assertEqual(failed(item={'expect': expect}, **{register: {'rc': rc, 'stdout': output}}), rejected)
+
     def test_postgresql_uses_fixed_local_read_only_query_and_selected_backend(self):
         v = case('postgresql')
         with patch.object(checks, '_native_address', return_value='198.18.31.91') as address:

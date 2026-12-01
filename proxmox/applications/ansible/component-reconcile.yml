@@ -36,7 +36,7 @@
       loop: "{{ app.health_checks }}"
       register: component_health
       changed_when: false
-      failed_when: component_health.rc != 0 or (item.expect | default('')) not in component_health.stdout
+      failed_when: component_health.rc != 0 or (item.expect | default('')) not in (component_health.stdout | lower if item.expect | default('') == '<!doctype html>' else component_health.stdout)
       no_log: true
 
     - name: Preserve the dedicated monitoring database through its PostgreSQL owner
