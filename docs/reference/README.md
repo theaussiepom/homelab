@@ -42,3 +42,5 @@ Use [CLI](cli.md) for exact flags and output, [validate and generate](../guides/
 [Documentation index](../README.md) · [Configuration model](../concepts.md) · [Glossary](../glossary.md)
 
 [Configured web-route checks](routed-checks.md) defines guest check sources, page/provider expectations and explicit deferred jobs.
+
+- [Standalone WindFront](windfront.md): selected Zigbee WebSocket peers and labels.

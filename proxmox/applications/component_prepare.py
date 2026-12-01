@@ -26,7 +26,7 @@ from private_io import digest, encoded, read_json, regular, require
 # preview is not permission to execute an incomplete private input path.
 SUPPORTED = {'renovate', 'unbound', 'pihole', 'homeassistant', 'node_red', 'music_assistant', 'scrypted',
              'postgresql', 'mariadb', 'influxdb', 'bitwarden', 'pegaprox', 'winet',
-             'cloudbeaver', 'mqtt_explorer', 'authentik', 'mqtt', 'traefik', 'zabbix','zigbee2mqtt'}
+             'cloudbeaver', 'mqtt_explorer', 'authentik', 'mqtt', 'traefik', 'zabbix','zigbee2mqtt','windfront'}
 
 
 def sidecar(app,name,raw,payload):
@@ -217,6 +217,10 @@ def prepare(cfg, app_id, environment=None, *, attempt):
         import renovate
         renovate.scalar(values['application_database_password'])
         payload['application-database-password'] = values['application_database_password']
+    elif app['adapter']=='windfront':
+        import windfront
+        require(not values, 'WindFront has no private input roles')
+        install += install_rows(app, windfront.files(app['settings']), payload)
     elif app['adapter']=='zigbee2mqtt':
         hook=component_app_hooks.descriptors(app,compose_file='/opt/homelab-app/'+app['project_file'])
         row=hook['zigbee_state']['settings_file']

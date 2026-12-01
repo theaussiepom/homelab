@@ -12,7 +12,7 @@ import component_types as types
 
 OWNED = {'renovate', 'homeassistant', 'unbound', 'pihole', 'authentik', 'traefik', 'mqtt',
          'mqtt_explorer', 'zabbix', 'music_assistant', 'postgresql', 'mariadb',
-         'influxdb', 'zigbee2mqtt', 'scrypted'}
+         'influxdb', 'zigbee2mqtt', 'scrypted', 'windfront'}
 
 
 def _line(value, maximum=4096, *, empty=False):
@@ -45,7 +45,13 @@ def _database(value):
 def validate(adapter, value, *, partial=False):
     """Component unit boundary; references and required runtime bindings follow."""
     require(adapter in OWNED, 'component.adapter')
-    if adapter == 'renovate':
+    if adapter == 'windfront':
+        import windfront
+        try:
+            windfront.properties(value, partial=partial)
+        except ValueError:
+            require(False, 'component.property')
+    elif adapter == 'renovate':
         import component_renovate
         component_renovate.validate(value, partial=partial)
     elif adapter == 'unbound':
@@ -227,6 +233,12 @@ def bind(resolver):
             adapter, props = app['adapter'], app['properties']
             validate(adapter, props)
             values = {}
+            if adapter == 'windfront':
+                import windfront
+                try:
+                    values = windfront.bind(app)
+                except ValueError:
+                    require(False, 'component.connection-target')
             if adapter == 'scrypted':
                 require(not app.get('devices'), 'component.device-unsupported')
                 storage = app.get('storage', {})

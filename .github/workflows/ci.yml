@@ -216,6 +216,10 @@ jobs:
             sh /src/proxmox/applications/tests/check.sh
       - name: Verify separate native web frontend
         run: python3 proxmox/applications/tests/influx_frontend_fixture.py
+      - name: Verify shared WindFront and the closed WebSocket proxy
+        run: |
+          docker pull --platform linux/amd64 ghcr.io/nerivec/zigbee2mqtt-windfront@sha256:d24f026230b0f64b1f11604ea13eb123c8a3e232aaa387752d294a85a1920b5c
+          python3 proxmox/applications/tests/windfront_runtime_fixture.py --output "$RUNNER_TEMP/windfront-runtime.json"
       - name: Verify PBS archive exclusions with GNU tar
         run: python3 proxmox/applications/tests/backup_tar_fixture.py
       - name: Verify Linux PBS staging preimages

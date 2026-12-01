@@ -16,6 +16,7 @@ The `renovate` adapter requires `database: {name, user}` and `repositories`. Pos
 | node_red | Accepts an empty object only. Runtime and authentication selections determine the settings wrapper. |
 | mqtt | password_file is optional and must match /mosquitto/config/[A-Za-z0-9_.-]{1,100}, excluding the . and .. filenames. It is required when serving a managed MQTT Explorer account. |
 | mqtt_explorer | connection_name is required: one nonempty line of at most 100 characters. Broker and outpost connections and the app's own HTTPS origin are also required. |
+| windfront | Required ordered `instances` list binds each plain display name to a declared HTTP connection. See the [standalone WindFront contract](windfront.md). |
 | music_assistant | Empty object only |
 | scrypted | Empty object only; decoder and NAS admission are fixed adapter checks |
 | mariadb / influxdb | Empty object only |
@@ -164,6 +165,7 @@ mqtt_explorer:
   connection_name: Example broker
 music_assistant: {}
 scrypted: {}
+windfront: {instances: [{connection: primary, name: Floor one}]}
 mariadb: {}
 influxdb: {}
 authentik:
