@@ -20,7 +20,7 @@ This table describes the framework adapters. It does not establish that every li
 | node_red | Compose host network | Supports a new directory for fresh installation. Retained apps must preserve the exact OIDC, settings and health wrapper and process identity. |
 | mqtt | Compose | Requires explicit probe, password and storage inputs. Preserves existing broker and account identities; no general credential bootstrap is provided. |
 | mqtt_explorer | Compose gateway + app | Supports a fresh or retained workspace with a managed broker account or explicit existing credential, plus the required outpost and origin. |
-| cloudbeaver | Compose gateway + app | Supports a fresh or retained managed workspace with OIDC, a recovery identity and selected database accounts. |
+| cloudbeaver | Compose; OIDC gateway + app or forward-auth app | Supports a fresh or retained managed workspace, recovery identity and selected database accounts. [Authentication variant](identity-and-secrets.md#cloudbeaver-authentication-variants) selects gateway/OIDC or the direct forward-auth backend and its required secret. |
 | authentik | Compose server/worker/Redis | Requires an existing database and private inputs. Supports the specific optional callback-update procedure; selecting the app does not commission an IdP. |
 | traefik | Compose | Requires declared ACME, provider and runtime settings, with the necessary trust files and tokens prepared. |
 | zabbix | Compose server/web | Ordinary preparation requires the credentials and files managed by root monitoring. Database and authentication prerequisites and explicit placement also apply. |

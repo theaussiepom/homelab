@@ -16,4 +16,4 @@ A library supplies profiles and defaults; your site places instances and binds r
 
 The local walkthrough needs Git and Python, with no Proxmox access. Compilation checks that the source is consistent and builds deployment packets: files containing generated deployment inputs. Installation also requires an adapter that supports the operation, verified prerequisites and a protected continuous deployment (CD) workflow, followed by [service verification](docs/operations/verify-and-maintain.md). Keep supported `fresh` source for later updates to the same HomeLab installation. `retained` requires an installation already owned by HomeLab; it cannot import another installation.
 
-[Documentation index](docs/README.md) · [Security](SECURITY.md) · [Lifecycle](docs/reference/lifecycle.md) · [Separate host, installer and recovery subsystems](docs/framework-reference.md)
+[Documentation index](docs/README.md) · [Security](SECURITY.md) · [Third-party notices](THIRD_PARTY_NOTICES.md) · [Lifecycle](docs/reference/lifecycle.md) · [Separate host, installer and recovery subsystems](docs/framework-reference.md)

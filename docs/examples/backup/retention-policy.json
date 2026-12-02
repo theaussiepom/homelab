@@ -1,0 +1,9 @@
+{
+  "schema": "homelab-pbs-retention-v1",
+  "schedule": "10:00",
+  "gc-schedule": "Sun 12:00",
+  "max-depth": 1,
+  "keep-daily": 7,
+  "keep-weekly": 4,
+  "keep-monthly": 3
+}

@@ -2,6 +2,7 @@ from contextlib import redirect_stdout
 from io import StringIO
 import json
 from pathlib import Path
+import re
 import runpy
 from types import SimpleNamespace
 import unittest
@@ -44,6 +45,22 @@ class FakePBS(retention.RetentionPBS):
 
 
 class Retention(unittest.TestCase):
+    def test_documented_policy_is_complete_and_uses_the_real_validator(self):
+        root = Path(__file__).resolve().parents[1]
+        policy = json.loads((root / 'docs/examples/backup/retention-policy.json').read_text())
+        document = (root / 'docs/reference/pbs-retention.md').read_text()
+        excerpt = re.search(r'<!-- example: pbs-retention-policy -->\s*```json\n(.*?)\n```',
+                            document, re.S)
+        self.assertIsNotNone(excerpt)
+        self.assertEqual(json.loads(excerpt.group(1)), policy)
+        job = retention.job_options(policy, 'example-store', 'example-namespace')
+        self.assertEqual((job['store'], job['ns']), ('example-store', 'example-namespace'))
+        self.assertEqual(set(job), {'id', 'store', 'ns', 'schedule', 'max-depth', *retention.KEEP})
+        for field in policy:
+            with self.subTest(missing=field), self.assertRaisesRegex(ValueError, 'closed PBS retention policy'):
+                retention.job_options({k: v for k, v in policy.items() if k != field},
+                                      'example-store', 'example-namespace')
+
     def test_closed_policy_and_exact_namespace(self):
         self.assertEqual(JOB, {'id': 'homelab-recovery-retention', 'store': 'recovery',
                               'ns': 'applications', 'max-depth': 1, 'schedule': '10:00',
