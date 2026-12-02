@@ -32,6 +32,37 @@ def example():
 
 
 class ForwardBlueprintTests(unittest.TestCase):
+    def test_pihole_without_local_password_has_only_its_owned_protected_origin(self):
+        resolver, exposures = example(); app = resolver.apps['console']
+        app.update(adapter='pihole', settings={'web_authentication': 'forward-auth'})
+        app['listeners'] = {'web_listener': {'interface': 'web_interface', 'port': 80,
+                                            'actual_bind': '192.0.2.5'}}
+        exposures.resolved['console']['target'].update(protocol='http', port=80)
+        app.pop('authentication_resolved')
+        exposures.resolved['dns'] = {'type': 'dns', 'target': {'app': 'console'}}
+        exposures.resolved['other'] = {'type': 'http', 'target': {'app': 'other', 'address': '192.0.2.9', 'port': 80}}
+        blueprints.bind(resolver, exposures)
+        resolver.apps['identity']['settings'].clear()
+        for target in ({'app': 'console'}, {'address': '192.0.2.5', 'port': 80}):
+            exposures.resolved['bypass'] = {'type': 'http', 'target': target, 'middlewares': []}
+            with self.subTest(target=target), self.assertRaises(ComponentError):
+                blueprints.bind(resolver, exposures)
+        del exposures.resolved['bypass']
+        target = exposures.resolved['console']['target']
+        for change in ({'protocol': 'https'}, {'port': 8080}, {'address': '192.0.2.9'}):
+            with self.subTest(change=change), mock.patch.dict(target, change), self.assertRaises(ComponentError):
+                blueprints.bind(resolver, exposures)
+        for change in ({'interface': 'service_interface'}, {'port': 8080}):
+            with self.subTest(change=change), mock.patch.dict(app['listeners']['web_listener'], change), self.assertRaises(ComponentError):
+                blueprints.bind(resolver, exposures)
+        # A protected decoy endpoint cannot authorize removal of the real web password.
+        exposures.resolved['bypass'] = {'type': 'http', 'target': {'address': '192.0.2.5', 'port': 80}}
+        with mock.patch.dict(target, port=8080), self.assertRaises(ComponentError):
+            blueprints.bind(resolver, exposures)
+        del exposures.resolved['bypass']
+        exposures.resolved['console']['middlewares'] = []
+        with self.assertRaises(ComponentError): blueprints.bind(resolver, exposures)
+
     def test_multiple_existing_registrations_do_not_publish_ingress(self):
         resolver, exposures = example()
         app = resolver.apps['console']

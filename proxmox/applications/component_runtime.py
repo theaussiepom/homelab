@@ -321,6 +321,11 @@ def _pihole(app, guest):
                 and listener.get('actual_bind') == address and 'publish' not in listener,
                 'Bind Pi-hole web only to its selected web role')
         service['environment']['FTLCONF_webserver_port'] = address + ':80'
+    if 'web_authentication' in app.get('settings', {}):
+        require(app['settings']['web_authentication'] == 'forward-auth'
+                and 'web_interface' in app.get('role_addresses', {}),
+                'Use declared forward authentication with an interface-bound Pi-hole web listener')
+        service['environment']['FTLCONF_webserver_api_password'] = ''
     return {'pihole': service}
 
 

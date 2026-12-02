@@ -60,6 +60,10 @@ def validate(adapter, value, *, partial=False):
             types.integer(value['publish_port'], 1, 65535)
     elif adapter == 'scrypted':
         closed(value)
+    elif adapter == 'pihole':
+        closed(value, (), ('web_authentication',))
+        if 'web_authentication' in value:
+            require(value['web_authentication'] == 'forward-auth', 'component.authentication')
     elif adapter == 'homeassistant':
         closed(value, (), ('mdns',))
         if 'mdns' in value:
@@ -255,6 +259,10 @@ def bind(resolver):
             if adapter == 'pihole':
                 values['dns_records'] = copy.deepcopy(getattr(resolver, 'exposure_values', {}).get(
                     'dns_records', {}).get(app_id, {}))
+                if 'web_authentication' in props:
+                    require('forward_auth' in app and 'web_interface' in app.get('interfaces', {})
+                            and app.get('origin', {}).get('exposure'), 'component.authentication')
+                    values['web_authentication'] = props['web_authentication']
             if adapter in ('authentik', 'zabbix'):
                 database = app['resolved_connections'].get('database')
                 require(database is not None and database['type'] == 'postgresql'

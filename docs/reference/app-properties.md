@@ -11,7 +11,7 @@ The `renovate` adapter requires `database: {name, user}` and `repositories`. Pos
 | Adapter | Fields and constraints |
 | --- | --- |
 | unbound | Optional publish_port is an integer 1–65535; the published guest-loopback port defaults to 5335. |
-| pihole | Accepts an empty object only. Exposures supply managed DNS records, and one explicit DNS upstream connection is required. |
+| pihole | Optional `web_authentication: forward-auth` selects persistent proxy-only web authentication. See [Pi-hole web authentication](#pihole-web-authentication). Exposures supply managed DNS records, and one explicit DNS upstream connection is required. |
 | homeassistant | Optional mdns requires interface and startup IDs. It needs a physical interface, a selected read-only /startup storage role, retained lifecycle and exactly the NET_ADMIN runtime capability. |
 | node_red | Accepts an empty object only. Runtime and authentication selections determine the settings wrapper. |
 | mqtt | password_file is optional and must match /mosquitto/config/[A-Za-z0-9_.-]{1,100}, excluding the . and .. filenames. It is required when serving a managed MQTT Explorer account. |
@@ -139,7 +139,25 @@ Providers and their credentials belong to Music Assistant's live configuration. 
 
 ## Optional listener selections
 
-Pi-hole profiles can opt into a separate `web_interface` role with an interface-bound host `web_listener` on TCP 80 and `web_endpoint` through that role. The runtime derives `FTLCONF_webserver_port` from the resolved address and verifies the selected socket, rejecting wildcard or other-address web binds. DNS listeners, upstreams, data, image and authentication remain unchanged. The ordinary profile without this role retains its existing environment and behavior. The [Pi-hole FTL reference](https://docs.pi-hole.net/ftldns/configfile/#port) documents the address-and-port setting; a declared endpoint alone does not rebind FTL.
+Pi-hole profiles can opt into a separate `web_interface` role with an interface-bound host `web_listener` on TCP 80 and `web_endpoint` through that role. The runtime derives `FTLCONF_webserver_port` from the resolved address and verifies the selected socket, rejecting wildcard or other-address web binds. Selecting the listener alone does not change authentication. DNS listeners, upstreams, data and image remain unchanged. The [Pi-hole FTL reference](https://docs.pi-hole.net/ftldns/configfile/#port) documents the address-and-port setting; a declared endpoint alone does not rebind FTL.
+
+<a id="pihole-web-authentication"></a>
+### Pi-hole web authentication
+
+`apps.<id>.properties.web_authentication` is optional and accepts only the string `forward-auth`. Omission emits no password environment setting and leaves Pi-hole's persisted configuration in control; it does not recover an earlier password. Null, an empty string, Booleans and other values are rejected. This property accepts no password or arbitrary environment input.
+
+Selecting `forward-auth` removes Pi-hole's separate local password by rendering `FTLCONF_webserver_api_password: ''` on every deployment. Pi-hole makes environment-owned settings read-only in its UI and CLI. Unlike a one-off empty `pihole setpassword`, this setting survives container restarts. See the [official Docker configuration](https://docs.pi-hole.net/docker/configuration/#setting-the-web-interface-password).
+
+The app must declare `forward_auth`, an owned HTTPS `origin.exposure`, and a separate interface-bound `web_interface` listener. The existing forward-auth binder verifies its Authentik worker, middleware, admission group and single-host registration. Other HTTP exposures to the same app or backend socket are rejected. The site must additionally restrict direct backend access to its ingress and retain its intended client restrictions; this property grants no network access and does not verify a live firewall or user sign-in.
+
+Example **app fragment**, requiring those bindings in the surrounding complete site:
+
+```yaml
+properties:
+  web_authentication: forward-auth
+```
+
+This is an explicit authentication change for an already managed Pi-hole installation, not an import or initial configuration generator. Ordinary CD recreates the Pi-hole container when its Compose environment changes, which briefly interrupts DNS. Persistent configuration, gravity data, client groups, upstream and service identity stay on their existing mounts. Removing the property later relinquishes environment ownership; it does not restore the former password, and Pi-hole may generate a password at startup. Review that reversal explicitly. Verify protected admin access, an unauthenticated SSO challenge, denied untrusted clients and DNS after deployment. Compiler tests and [renderer tests](../../proxmox/applications/tests/test_separate_web_listeners.py) establish source behavior only.
 
 A retained Home Assistant profile can explicitly declare `web_interface` and `transition_web_interface`, each with its corresponding interface-bound host TCP 8123 listener and endpoint. This opt-in dual-web check requires both distinct declared IPv4 sockets plus `127.0.0.1`; it permits optional `::1` and rejects wildcard or additional addresses. Its ordinary loopback HTTP/API probe remains unchanged. Prepare the matching HTTP settings through the supported configuration path before deployment: declaring listeners does not rewrite Home Assistant configuration, environment, data or authentication. Existing single-web profiles and other apps retain their original checks.
 

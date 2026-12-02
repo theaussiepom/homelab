@@ -226,6 +226,17 @@ def bind_forward(resolver, exposures, app):
             require(route is selected and len(chain) >= 2 and chain[-2] == declared
                     and exposures.middlewares[chain[-1]]['type'] == 'cloudbeaver-headers',
                     'component.authentication')
+    if app.get('adapter') == 'pihole' and app['settings'].get('web_authentication') == 'forward-auth':
+        target = selected['target']
+        listener = app.get('listeners', {}).get('web_listener', {})
+        require(listener.get('interface') == 'web_interface' and listener.get('port') == 80
+                and target.get('protocol') == 'http' and target.get('port') == 80
+                and target.get('address') == listener.get('actual_bind'), 'component.authentication')
+        for route in exposures.resolved.values():
+            if (route['type'] == 'http' and (route['target'].get('app') == app['id'] or
+                    (route['target'].get('address'), route['target'].get('port')) ==
+                    (target['address'], target['port']))):
+                require(route is selected, 'component.authentication')
     publish_forward(resolver.apps[owner]['settings'], source, app, app['origin_url'], name)
 
 
