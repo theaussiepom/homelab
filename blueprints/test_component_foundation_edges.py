@@ -22,6 +22,30 @@ def callback():
 
 
 class FoundationValidatorEdges(unittest.TestCase):
+    def test_pihole_external_authentication_is_explicit_closed_and_never_a_password_input(self):
+        for partial in (False, True):
+            for value in ({}, {'web_authentication': 'forward-auth'}):
+                before = copy.deepcopy(value)
+                foundation.validate('pihole', value, partial=partial)
+                self.assertEqual(value, before)
+            for value in (None, False, True, 1, '', 'none', 'forward-auth\n', [], {}):
+                with self.subTest(value=value), self.assertRaises(ComponentError):
+                    foundation.validate('pihole', {'web_authentication': value}, partial=partial)
+        with self.assertRaises(ComponentError):
+            foundation.validate('pihole', {'web_authentication': 'forward-auth', 'password': ''})
+
+    def test_pihole_authentication_requires_owned_forward_auth_origin_and_web_role(self):
+        resolver, app = fixture('pihole')
+        app.update(properties={'web_authentication': 'forward-auth'}, forward_auth={},
+                   interfaces={'web_interface': {}}, origin={'exposure': 'web'})
+        foundation.bind(resolver)
+        self.assertEqual(app['settings'], {'dns_records': {}, 'web_authentication': 'forward-auth'})
+        for key in ('forward_auth', 'interfaces', 'origin'):
+            value = app.pop(key)
+            with self.subTest(key=key), self.assertRaises(ComponentError):
+                foundation.bind(resolver)
+            app[key] = value
+
     def test_zigbee_watchdog_accepts_only_explicit_default_and_preserves_omission(self):
         base = {'adapter': 'ember', 'mqtt_base_topic': 'owned/topic'}
         for partial in (False, True):

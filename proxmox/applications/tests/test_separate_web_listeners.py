@@ -20,6 +20,20 @@ from protocol_component_fixtures import influx_web_listeners
 
 
 class PiholeWebTests(unittest.TestCase):
+    def test_forward_auth_emits_only_persistent_empty_password_and_requires_split_web(self):
+        original = self.split(); app = copy.deepcopy(original)
+        app['settings']['web_authentication'] = 'forward-auth'
+        before = copy.deepcopy(app)
+        service = self.service(app)
+        self.assertEqual(service['environment'].pop('FTLCONF_webserver_api_password'), '')
+        self.assertEqual(service, self.service(original))
+        self.assertEqual(app, before)
+        for value in (None, '', False, 'local'):
+            app['settings']['web_authentication'] = value
+            with self.subTest(value=value), self.assertRaises(ValueError): self.service(app)
+        app = self.original(); app['settings']['web_authentication'] = 'forward-auth'
+        with self.assertRaises(ValueError): self.service(app)
+
     def original(self):
         return {'role_addresses': {'service_interface': '198.18.40.2'},
                 'listeners': {'web_listener': {'service': 'pihole', 'namespace': 'host',
