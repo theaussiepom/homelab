@@ -13,8 +13,28 @@ All real settings go in the ignored `.local/` folder. The files under `config/` 
 | `disk_by_id` | Stable whole-drive alias. | Full `/dev/disk/by-id/…` path, without a partition suffix. |
 | `disk_size_bytes` | Exact drive capacity. | An integer copied from the byte-count inventory. |
 | `interface_names` | Physical MAC address to installed interface name. | Exactly one `mgmt0` and one `fast0`. |
+| <a id="hardware-thunderbolt-devices"></a>`thunderbolt_devices` | Optional selected Thunderbolt adapters in `.local/hardware.json`. | List of zero to two entries; omitted defaults to `[]`, meaning no adapter authorization. Null, non-lists and more than two entries are refused. |
+| <a id="hardware-thunderbolt-unique-id"></a>`thunderbolt_devices[].unique_id` | Required literal device identity in each entry. | String matching a lowercase UUID (`8-4-4-4-12` hexadecimal digits); no default, null or empty value. Unique across the list. |
+| <a id="hardware-thunderbolt-mac"></a>`thunderbolt_devices[].mac` | Required Ethernet identity in each entry. | String of six lowercase hexadecimal octets separated by colons; no default, null or empty value. Unique across the list and must be a key in `interface_names`. |
 
 Both serial and alias must identify the same unique disk during the installer boot. Its byte capacity must also match. A missing protected disk causes a refusal, even if the new disks match.
+
+Each `thunderbolt_devices[]` entry contains exactly `unique_id` and `mac`;
+unknown or missing keys are rejected. The complete [hardware example](../config/hardware.example.json)
+uses an empty list, while the [hardware preparation guide](../README.md#2-collect-your-computers-details)
+explains collecting the actual identities. These values are literal hardware
+selections, not a discovery or wildcard permission. The launch validator checks
+the list and its interface relationship before installation. During installer
+boot and first boot, the helper verifies the selected host/device identities
+before authorising those adapters; missing or ambiguous identities fail.
+Changing this file does not reconfigure an already installed host.
+
+For an invalid example, repeat one entry's MAC with a different UUID: validation
+raises `Duplicate Thunderbolt identity or MAC`. Bind each selected adapter once
+to its actual pinned physical NIC. An uppercase UUID or MAC also fails; use the
+required lowercase literal format. Source validation does not prove the physical
+adapter is present or authorisation succeeds. See [the validator](../src/thunderbolt.py)
+and [launch checks](../src/launch.py) for the enforced refusal boundary.
 
 ## Site: `.local/site.json`
 

@@ -232,11 +232,12 @@ For first installation, preserve provider/ACME connectivity and provision the re
 | type | Required fields | Constraints |
 | --- | --- | --- |
 | cloudbeaver-oidc | provider, client_id, client_secret, display_name, user_claim | OIDC provider; secret-source ID; claim sub/preferred_username/email |
+| [cloudbeaver-forward-auth](identity-and-secrets.md#cloudbeaver-authentication-variants) | No fields beyond `type` | Closed `{type: cloudbeaver-forward-auth}` policy; requires the app's `forward_auth`, owned `origin.exposure` and `secrets.recovery_password`. OIDC fields are refused. |
 | [pegaprox-oidc](pegaprox-oidc.md) | provider, client_id, client_secret, management_token, display_name, user_claim, enabled, allow_private_ip, group_mappings | Native confidential OIDC, separate management credential, fixed viewer fallback and verified TLS/JWT settings |
 | node-red-retained-oidc | provider, client_id | Existing editor strategy on standard HTTPS. A declared OIDC provider also supports optional Identity adoption through [registration](identity-and-secrets.md#existing-node-red-oidc-strategy). |
 | zabbix-saml | provider, default_login | SAML provider and default login (`zabbix` or `saml`). Optional [registration](identity-and-secrets.md#adopt-an-existing-zabbix-saml-application) adopts an existing Authentik provider. |
 
-Client IDs must be nonempty text of at most 256 characters with no CR/LF; the Cloud display name has the same limits. Each policy applies only to its matching adapter and an HTTPS origin belonging to that app. A profile may require a particular authentication type. See [providers and secret sources](identity-and-secrets.md) for the nested fields.
+Where the selected type accepts them, client IDs must be nonempty text of at most 256 characters with no CR/LF; the Cloud display name has the same limits. Each policy applies only to its matching adapter and an HTTPS origin belonging to that app. A profile may require a particular authentication type. See [providers and secret sources](identity-and-secrets.md) for the nested fields.
 
 Changing policy values changes the requested configuration or access rules. It does not authorise execution or bypass an existing HOLD. After an authorised deployment, verify public TLS, backend trust, authentication and reachability separately.
 

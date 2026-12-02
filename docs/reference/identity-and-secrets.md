@@ -28,10 +28,21 @@ The complete [relationship example](../examples/relationships/README.md) shows a
 | pegaprox | database_key |
 | winet | options |
 | mqtt | probe |
-| cloudbeaver | client_secret, selected through OIDC policy |
+| cloudbeaver | OIDC: client_secret selected through policy; forward-auth: required profile role recovery_password. [Variant requirements](#cloudbeaver-authentication-variants) |
 | mqtt_explorer | broker_password, selected through existing connection credential |
 
-A profile declares `{required: Boolean}` for each allowed role. CloudBeaver and MQTT Explorer obtain their roles from authentication and connection declarations instead of ordinary profile secret declarations. Adapter requirements still apply even when a profile marks a role optional: MQTT probe, WiNet options, Pega key and Bitwarden environment, for example, must be files. The protected workflow handles context API and SSH credentials separately.
+A profile declares `{required: Boolean}` for each allowed role. CloudBeaver's OIDC variant and MQTT Explorer obtain their roles from authentication and connection declarations; CloudBeaver's forward-auth variant instead declares `recovery_password` as an ordinary required profile secret. Adapter requirements still apply even when a profile marks a role optional: MQTT probe, WiNet options, Pega key and Bitwarden environment, for example, must be files. The protected workflow handles context API and SSH credentials separately.
+
+## CloudBeaver authentication variants
+
+The selected profile's authentication requirement must match the app's policy. Both variants require the app's owned HTTPS origin, a managed workspace and the selected database-account bindings. They preserve the recovery administrator and sealed private material; ordinary CD cannot rotate or reset credentials.
+
+| Variant | Authentication and private input | Generated runtime and verification |
+| --- | --- | --- |
+| `cloudbeaver-oidc` | The [OIDC policy](policies.md#authentication-policies) selects `client_secret` through a secret-source reference. | A dedicated gateway fronts the Community server. Its explicit `public` HTTPS connection targets IPv4 ingress port 443 for gateway/public checks and can bind the provider hostname. |
+| `cloudbeaver-forward-auth` | The policy is exactly `{type: cloudbeaver-forward-auth}`. The app requires `forward_auth`, `origin.exposure` and exactly the `secrets.recovery_password` role, bound through a file or environment source. OIDC client/provider fields are not accepted in this policy. | The library profile publishes a direct Community backend on TCP 8978. Traefik performs Authentik forward authentication and supplies the approved identity. This branch does not require the OIDC gateway's `public` connection. |
+
+Follow [the forward-auth registration contract](apps.md#authentik-forward-authentication) for the outpost, middleware, admission group and route restrictions. A fresh installation needs its supported workspace/account prerequisites; the retained transition additionally verifies the existing recovery password, gateway ownership and configuration before retiring the gateway. Keep identities and data unchanged. Local server/database health and a public provider redirect do not prove a fresh browser return or the separate local recovery login; verify those behaviors explicitly after an authorised deployment.
 
 ## Identity providers
 

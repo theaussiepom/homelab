@@ -1,5 +1,6 @@
 """Public navigation and bounded Markdown checks, with adversarial fixtures."""
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 
@@ -10,8 +11,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class DocumentationNavigation(unittest.TestCase):
     def test_public_documentation_destinations_and_structure(self):
-        pages = [ROOT / 'README.md', ROOT / 'AGENTS.md', *ROOT.glob('docs/**/*.md')]
-        report = check_documents(ROOT, pages, entry_pages=[ROOT / 'README.md', ROOT / 'AGENTS.md'])
+        names = subprocess.check_output(
+            ['git', '-C', str(ROOT), 'ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+            text=True).split('\0')
+        pages = [ROOT/name for name in sorted(set(names)) if name.endswith('.md')]
+        # GitHub exposes its PR template without a link from an ordinary page.
+        entries = [ROOT / 'README.md', ROOT / 'AGENTS.md', ROOT / '.github/pull_request_template.md']
+        report = check_documents(ROOT, pages, entry_pages=entries)
         self.assertGreater(report['pages'], 1)
         self.assertGreater(report['links'], 0)
         self.assertEqual(report['errors'], [], '\n'.join(report['errors']))

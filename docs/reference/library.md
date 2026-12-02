@@ -11,7 +11,7 @@ A library is a versioned set of reusable definitions. Its root is `stack.json`; 
 | <a id="library-software"></a>`software` | Optional named map, {} | Packages, image roles and repositories |
 | <a id="library-runtime-profiles"></a>`runtime_profiles` | Optional named map, {} | Limits/security and native memory reservations |
 | <a id="library-health-profiles"></a>`health_profiles` | Optional named map, {} | Adapter readiness checks |
-| <a id="library-authentication-profiles"></a>`authentication_profiles` | Optional named map, {} | `{type, required}`; type is `cloudbeaver-oidc`, `node-red-retained-oidc` or `zabbix-saml`; required is Boolean |
+| <a id="library-authentication-profiles"></a>`authentication_profiles` | Optional named map, {} | `{type, required}`; type is `cloudbeaver-oidc`, `cloudbeaver-forward-auth`, `pegaprox-oidc`, `node-red-retained-oidc` or `zabbix-saml`; required is Boolean. Select the matching [authentication policy](policies.md#authentication-policies). |
 | <a id="library-backup-profiles"></a>`backup_profiles` | Optional named map, {} | [PBS client software and configuration to protect](backup.md#backup-profiles) |
 | <a id="library-monitoring-profiles"></a>`monitoring_profiles` | Optional named map, {} | `{type: zabbix-agent, profiles: [...]}` |
 | <a id="library-assets"></a>`assets` | Optional named map, {} | Hash-pinned raw UTF-8 files |
@@ -38,6 +38,27 @@ Null, empty and unknown values are rejected. Resolver profiles should select
 `host` to avoid depending on themselves. See [application runtime DNS](contexts.md#application-runtime-dns)
 for reference resolution, generated rules, first-installation prerequisites and
 container recreation during later CD.
+
+### Image update policy
+
+| Full path | Presence/type/default | Constraints and effect |
+| --- | --- | --- |
+| <a id="app-profile-image-update"></a>`app_profiles.<id>.image_update` | Optional string; the compiler supplies `standard` for an image-backed profile when omitted. | Only `standard` or `release-series` are supported. Null, empty and unknown values are rejected. It is a profile capability, not an app-instance override, and requires selected image software. The exact `authentik` profile/adapter pair requires explicit `release-series`; other profiles require `standard`. |
+
+The compiler validates the owning hook and copies its effective choice into the
+runtime packet. `standard` reconciles the selected images during the ordinary
+Compose phase. `release-series` requires the Authentik profile's validated
+`apps/authentik/image-update.yaml` and the declared [upgrade path](app-properties.md#authentik-and-zabbix).
+A fresh installation uses the selected catalogue image; later image changes
+can recreate services and interrupt them, with intermediate Authentik releases
+handled by that hook. Omission does not bypass Authentik's required hook.
+
+For example, a non-Authentik image-backed profile can omit the field and receives
+`standard`; `image_update: release-series` on that profile fails during library
+resolution with `component.image-update` at `app_profiles.<id>.image_update`.
+Select its supported hook rather than adding an instance override. See the
+[compiler binding](../../blueprints/component_plan.py) and
+[hook selection](../../proxmox/applications/image_update_hooks.py).
 
 ## First installation
 
