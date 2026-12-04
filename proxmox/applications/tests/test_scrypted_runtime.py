@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import shlex
 import tempfile
 import sys
 from types import SimpleNamespace
@@ -106,6 +107,35 @@ class RecordingMountAdmission(unittest.TestCase):
 
 
 class RenderPreservation(unittest.TestCase):
+    def test_automatic_start_admits_the_recording_mount_before_settings_and_server(self):
+        app = self.app()
+        app['settings'] = {'recording_mount': {
+            'source': 'nas.example.invalid:/recordings', 'filesystem': 'nfs4', 'root': '/camera'}}
+        service = self.render(app)
+        self.assertEqual(service['restart'], 'always')
+        mount, settings, limit, server = service['command'][-1].split('; ')
+        self.assertEqual(shlex.split(mount), [
+            '/usr/bin/python3', '-I', '-B', '/opt/homelab-app/scrypted_runtime.py',
+            '--mount-only', '--recordings', '/nvr', '--source', 'nas.example.invalid:/recordings',
+            '--filesystem', 'nfs4', '--root', '/camera'])
+        self.assertEqual(settings, 'node /opt/homelab-app/scrypted-datastore.js verify')
+        self.assertEqual((limit, server), ('ulimit -c 0', 'exec npm --prefix /server exec scrypted-serve'))
+        self.assertEqual(service['command'][:2], ['/bin/sh', '-ec'])
+        helper = next(m for m in service['volumes'] if m['target'].endswith('/scrypted_runtime.py'))
+        self.assertEqual(helper, {
+            'type': 'bind', 'source': '/opt/homelab-app/scrypted_runtime.py',
+            'target': '/opt/homelab-app/scrypted_runtime.py', 'read_only': True,
+            'bind': {'create_host_path': False}})
+
+    def test_mount_arguments_remain_literal_through_compose_and_shell_parsing(self):
+        app = self.app()
+        source = "nas.example.invalid:/recordings'$archive"
+        app['settings']['recording_mount']['source'] = source
+        command = self.render(app)['command'][-1]
+        self.assertIn('$$archive', command)
+        argv = shlex.split(command.split('; ', 1)[0].replace('$$', '$'))
+        self.assertEqual(argv[argv.index('--source') + 1], source)
+
     def test_latest_image_policy_is_exclusive_to_the_scrypted_adapter(self):
         selected={'image':'ghcr.io/koush/scrypted:latest'}
         self.assertEqual(component_runtime._image(selected,'scrypted'),(selected['image'],'always'))
@@ -137,6 +167,8 @@ class RenderPreservation(unittest.TestCase):
                      'read_only': False, 'kind': 'directory'},
             'recordings': {'source': '/srv/example/recordings', 'target': '/nvr',
                            'read_only': False, 'kind': 'directory'}},
+            'settings': {'recording_mount': {'source': 'nas.example.invalid:/recordings',
+                                           'filesystem': 'nfs4', 'root': '/camera'}},
             'containers': {'scrypted': {'memory_mib': 4096, 'cpu_limit': 4,
                                          'pids_limit': 512, 'user': '0:0'}}}
 
@@ -146,21 +178,22 @@ class RenderPreservation(unittest.TestCase):
                 'environment': {}}):
             return component_runtime._scrypted(app, {})['scrypted']
 
-    def test_container_paths_identity_and_no_restart_are_preserved(self):
+    def test_container_paths_identity_and_automatic_restart_are_preserved(self):
         app = self.app(); before = copy.deepcopy(app)
         service = self.render(app)
         self.assertEqual(app, before)
-        self.assertEqual((service['user'], service['restart'], service['network_mode']), ('0:0', 'no', 'host'))
+        self.assertEqual((service['user'], service['restart'], service['network_mode']), ('0:0', 'always', 'host'))
         self.assertEqual(service['memswap_limit'], '4096m')
         self.assertEqual((service['hostname'],service['container_name']),('scrypted','scrypted'))
         self.assertEqual(service['environment']['SCRYPTED_INSECURE_PORT'],'80')
         self.assertEqual(service['environment']['SCRYPTED_SECURE_PORT'],'443')
         self.assertEqual({m['target'] for m in service['volumes']},
-                         {'/server/volume', '/nvr', '/opt/homelab-app/scrypted-datastore.js'})
+                         {'/server/volume', '/nvr', '/opt/homelab-app/scrypted-datastore.js',
+                          '/opt/homelab-app/scrypted_runtime.py'})
         self.assertTrue(all(m['bind']['create_host_path'] is False for m in service['volumes']))
         self.assertTrue(service['volumes'][-1]['read_only'])
         self.assertNotIn('entrypoint', service)
-        self.assertTrue(service['command'][-1].startswith('node /opt/homelab-app/scrypted-datastore.js verify;'))
+        self.assertIn('; node /opt/homelab-app/scrypted-datastore.js verify;', service['command'][-1])
         self.assertNotIn('devices', service)
         self.assertNotIn('privileged', service)
 
