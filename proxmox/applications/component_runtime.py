@@ -7,6 +7,7 @@ import copy
 import ipaddress
 import json
 import re
+import shlex
 from pathlib import PurePosixPath
 import music_assistant as music
 import unbound_startup
@@ -349,16 +350,22 @@ def _scrypted(app, guest):
     require(set(app['containers']['scrypted']) == {'memory_mib', 'cpu_limit', 'pids_limit', 'user'}
             and app['containers']['scrypted']['user'] == '0:0',
             'Preserve the Scrypted process identity and bounded resources')
-    service.update(network_mode='host', user='0:0', restart='no',
+    service.update(network_mode='host', user='0:0', restart='always',
                    memswap_limit=service['mem_limit'],
                    hostname=_name(app['identity']['runtime_id']),
                    container_name=_name(app['identity']['runtime_id']))
     service['environment'].update(SCRYPTED_NVR_VOLUME='/nvr', SCRYPTED_DOCKER_AVAHI='true',
                                   SCRYPTED_INSECURE_PORT='80', SCRYPTED_SECURE_PORT='443')
-    # Retain /init and the upstream server command. Only the settings guard
-    # runs first; it loads Level, never an NVR/plugin or graphics module.
+    mount = app['settings']['recording_mount']
+    mount_check = shlex.join([
+        '/usr/bin/python3', '-I', '-B', '/opt/homelab-app/scrypted_runtime.py',
+        '--mount-only', '--recordings', '/nvr', '--source', mount['source'],
+        '--filesystem', mount['filesystem'], '--root', mount['root']]).replace('$', '$$')
+    # Docker can start this container without CD. Check its actual recording
+    # mount on every start, before Level or any server/plugin code opens state.
+    # Retain /init, the software-settings check and the upstream server command.
     service['command'] = ['/bin/sh', '-ec',
-        'node /opt/homelab-app/scrypted-datastore.js verify; '
+        mount_check + '; node /opt/homelab-app/scrypted-datastore.js verify; '
         'ulimit -c 0; exec npm --prefix /server exec scrypted-serve']
     service['volumes'] = [
         {'type': 'bind', 'source': _mount_path(app['storage_paths'][role]['source']),
@@ -367,6 +374,10 @@ def _scrypted(app, guest):
     service['volumes'].append({'type': 'bind',
         'source': '/opt/homelab-app/scrypted-datastore.js',
         'target': '/opt/homelab-app/scrypted-datastore.js', 'read_only': True,
+        'bind': {'create_host_path': False}})
+    service['volumes'].append({'type': 'bind',
+        'source': '/opt/homelab-app/scrypted_runtime.py',
+        'target': '/opt/homelab-app/scrypted_runtime.py', 'read_only': True,
         'bind': {'create_host_path': False}})
     return {'scrypted': service}
 

@@ -4,8 +4,10 @@
 
 The component Scrypted profile retains local configuration/database at
 `/server/volume` and external NFS recordings at `/nvr`. It uses the requested
-floating latest image, numeric user0:0, finite memory/swap/CPU/PID/log limits and
-no automatic restart. It does not pass GPU devices or initialise retained data.
+floating latest image, numeric user0:0 and finite memory/swap/CPU/PID/log limits.
+Docker's `always` restart policy starts the existing container when the guest's
+Docker daemon starts and restarts it after an unexpected exit. It does not pass
+GPU devices or initialise retained data.
 
 Create the empty guest and its local volumes through ordinary protected CD.
 Bootstrap provisions the separate restricted NFS attachment capability and its
@@ -22,6 +24,21 @@ recovery material preserved. Ordinary CD does not restore or convert that state.
 The source and runtime guards require the exact writable recording source and
 an existing database. A pre-start settings guard refuses hardware/default
 decoder settings before the upstream server starts.
+
+Every container start repeats the exact recording-mount check inside `/nvr`,
+before opening the database for the software-settings check or starting the
+server. The existing Python mount helper is mounted read-only; the image must
+provide Python 3 and `findmnt`. Missing, read-only or different storage blocks
+the server rather than creating a local recording fallback. A later Docker
+start must pass the same checks; enabling automatic startup does not repair an
+unavailable NAS. The guest's normal Docker service must itself be enabled.
+
+Deploy this runtime change through protected CD. Compose recreates the owned
+container to apply the restart policy, command and read-only helper bind, so
+recording and playback are briefly interrupted. Keep the image selection, data
+and recording mounts unchanged. A running container with the expected policy
+does not prove a host or guest cold start; qualify that separately in an
+authorised shutdown/startup test.
 
 The separately retained `scrypted.py` review helper describes historical
 preparation inputs and emits no deployment. Use the component profile and normal
