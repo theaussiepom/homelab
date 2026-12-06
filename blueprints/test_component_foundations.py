@@ -176,6 +176,31 @@ class FoundationBindingTests(unittest.TestCase):
         with self.assertRaisesRegex(ComponentError, 'dns-endpoint'):
             settings.bind(resolver)
 
+    def test_acme_fallback_selects_only_a_named_literal_dns_domain(self):
+        resolver = self.fixture('traefik')
+        app = resolver.apps['application']
+        app['secret_bindings'] = {'cloudflare_dns_token': {}, 'proxmox_token': {}}
+        acme = app['properties']['acme']
+        settings.bind(resolver)
+        self.assertNotIn('fallback_wildcard_domain', app['settings']['acme'])
+        for invalid in (None, True, '*.example.invalid', 'example.invalid'):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ComponentError, 'component.reference'):
+                settings.validate('traefik', {'acme': dict(acme, fallback_wildcard_domain=invalid)})
+        acme['fallback_wildcard_domain'] = 'fallback-zone'
+        settings.validate('traefik', app['properties'])
+        resolver.site['domains'] = {}
+        with self.assertRaisesRegex(ComponentError, 'component.reference'):
+            settings.bind(resolver)
+        long_domain = '.'.join(('a' * 63, 'b' * 63, 'c' * 63, 'd' * 60))
+        for domain in ('localhost', '198.18.20.53', '*.example.invalid', long_domain):
+            resolver.site['domains']['fallback-zone'] = domain
+            with self.subTest(domain=domain), self.assertRaisesRegex(ComponentError, 'component.hostname'):
+                settings.bind(resolver)
+        resolver.site['domains']['fallback-zone'] = 'Example.Invalid'
+        settings.bind(resolver)
+        self.assertEqual(app['settings']['acme']['fallback_wildcard_domain'], 'example.invalid')
+        self.assertEqual(acme['fallback_wildcard_domain'], 'fallback-zone')
+
     def test_cloudflare_route_requires_its_own_origin_secret_and_selects_runtime(self):
         resolver = self.fixture('traefik')
         app = resolver.apps['application']

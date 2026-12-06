@@ -209,6 +209,24 @@ class FoundationFilesTests(unittest.TestCase):
         self.assertEqual(rows['cloudflare-dns-token']['content'],secrets['cloudflare_dns_token'])
         self.assertEqual(json.loads(rows['traefik.yml']['content'])['providers']['plugin'][foundation.PLUGIN]['apiToken'],'synthetic-value-17')
         self.assertNotIn('proxmox-token',rows)
+    def test_wildcard_fallback_changes_only_the_dynamic_tls_store(self):
+        app,secrets,ca,cas,plan=ingress()
+        baseline=self.builder.files(app,secrets=secrets,public_ca=ca,route_cas=cas,route_plan=plan)
+        acme=app['settings']['acme']
+        for domain in (None,'*.example.invalid','198.18.20.53',
+                       '.'.join(('a'*63,'b'*63,'c'*63,'d'*60))):
+            acme['fallback_wildcard_domain']=domain
+            with self.subTest(domain=domain),self.assertRaises(ValueError):
+                self.builder.files(app,secrets=secrets,public_ca=ca,route_cas=cas,route_plan=plan)
+        acme['fallback_wildcard_domain']='example.invalid'
+        selected=self.builder.files(app,secrets=secrets,public_ca=ca,route_cas=cas,route_plan=plan)
+        shared=next(row for row in selected if row['path']=='shared.yml')
+        dynamic=json.loads(shared['content'])
+        self.assertEqual(dynamic['tls'].pop('stores'),{'default':{'defaultGeneratedCert':{
+            'resolver':'letsencrypt','domain':{'main':'*.example.invalid'}}}})
+        shared['content']=json.dumps(dynamic,indent=2)+'\n'
+        self.assertEqual(selected,baseline)
+
     def test_public_retained_static_and_trust_bytes_match_frozen_semantic_rows(self):
         expected=json.loads(Path(__file__).with_name('foundation-pure-baseline.json').read_text())['rows']
         current={row['path']:row for row in self.build()}
