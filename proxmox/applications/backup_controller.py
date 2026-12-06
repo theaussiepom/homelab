@@ -192,8 +192,19 @@ def reap(peers, *, success, deadline):
     require(not success or not failed, 'A recovery worker did not confirm successful completion')
 
 
+def shutdown_open():
+    """A root-owned, boot-scoped gate closes capture admission during shutdown.
+
+    Presence alone refuses capture, including a malformed or linked marker.
+    Only the host shutdown hook creates it; normal CD never clears it.
+    """
+    gate = Path('/run/homelab-backup-shutdown')
+    require(not gate.exists() and not gate.is_symlink(), 'Backup admission is closed for host shutdown')
+
+
 def run(path, *, launch=subprocess.Popen, admission=admit, member=None):
     os.umask(0o077)
+    shutdown_open()
     value = schedule(read_json(path, private=True)); group = value['group']
     if member is not None:
         require(member in group['members'], 'Select a declared backup member')
@@ -216,6 +227,7 @@ def run(path, *, launch=subprocess.Popen, admission=admit, member=None):
         for lock, shared in paths:
             stream = opened.enter_context(private_writer(lock, append=True, create=False))
             fcntl.flock(stream, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
+        shutdown_open()
         admitted = {name: admission(name, row) for name, row in group['members'].items()}
         require(all(cfg['app']['backup']['job']['group']['name'] == group['name']
                 for cfg, _ in admitted.values()), 'Preserve the root recovery group identity')

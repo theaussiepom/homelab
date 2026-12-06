@@ -55,3 +55,10 @@ Temporary files, caches and scratch exports are not a replacement for durable re
 | Datastore names, endpoint, trust fingerprint and schedules | Site configuration | No; these are configuration, not secret values |
 
 The names used in this guide are synthetic. Your actual addresses, paths, repository, retention requirements and operating authority belong in your deployment repository. Begin with [server setup](server.md).
+
+## UPS cancellation
+
+The optional [host UPS client](../operations/host-ups.md) closes capture admission
+and requests bounded cancellation before normal host shutdown. Failed evidence
+and payloads remain; explicit settlement is distinct from backup success. Choose
+an exceptional cleanup policy and verify actual power recovery separately.

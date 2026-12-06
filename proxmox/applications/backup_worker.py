@@ -429,6 +429,12 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
         write_new(operation/'failed.json', encoded(receipt))
         cleanup = cleanup_failed_staging(operation)
         latest_failure(root/'latest-failure.json', generation, error, stage, staging_cleanup=cleanup)
+        if not paused and cleanup == 'complete':
+            # This is cleanup evidence, never archive/restore success. Every
+            # Engine child and capture context has already unwound here.
+            write_new(operation/'settled.json', encoded({'schema': 'homelab-backup-settled-v1',
+                'generation': generation, 'services_resumed': True, 'staging_cleanup': 'complete',
+                'backup_success': False}))
         raise
 
 

@@ -183,11 +183,25 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual((self.root/'PENDING').exists(), failure not in ('preflight', 'not_running'))
                 self.assertTrue((self.root/('a'*32)/'failed.json').exists())
                 self.assertFalse((self.root/('a'*32)/'complete.json').exists())
+                settled = self.root/('a'*32)/'settled.json'
+                self.assertEqual(settled.exists(), failure != 'start')
+                if settled.exists():
+                    self.assertEqual(json.loads(settled.read_text()), {
+                        'schema': 'homelab-backup-settled-v1', 'generation': 'a'*32,
+                        'services_resumed': True, 'staging_cleanup': 'complete', 'backup_success': False})
                 if failure not in ('preflight', 'not_running'):
                     self.assertTrue(any(restored for _, _, restored in engine.calls))
                 count = len(engine.calls)
                 with self.assertRaises((ValueError, FileExistsError)): self.run_worker(engine)
                 self.assertEqual(len(engine.calls), count)
+
+    def test_uncertain_cleanup_never_writes_settlement_receipt(self):
+        with patch.object(worker, 'cleanup_failed_staging', return_value='retained-for-review'):
+            with self.assertRaises(RuntimeError): self.run_worker(FakeEngine('upload'))
+        attempt=self.root/('a'*32)
+        self.assertFalse((attempt/'settled.json').exists())
+        self.assertTrue((attempt/'failed.json').exists())
+        self.assertTrue((self.root/'PENDING').exists())
 
     def test_native_database_exports_are_not_raw_engine_directory_copies(self):
         for adapter in ('postgresql', 'mariadb', 'influxdb'):

@@ -40,3 +40,10 @@ Contributors start with the [change workflow](contributing/README.md), then [com
 ## Existing entry links
 
 Earlier links to [component configuration](components.md) and [testing](testing.md) remain supported navigation pointers. Focused [Authentik callbacks](authentik-callback.md), [WiNet behavior](winet.md) and [Zabbix integration](zabbix-blueprint.md) notes connect to the current canonical field records and preserve their specific operating limits.
+
+## Host power protection
+
+[Install and maintain the optional NUT client](operations/host-ups.md) with the
+[closed host UPS configuration](reference/host-ups.md). Backup cancellation is
+bounded and precedes ordinary host shutdown; physical recovery needs separate
+verification.

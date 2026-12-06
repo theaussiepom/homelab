@@ -1,0 +1,34 @@
+---
+- name: Configure the standard host NUT client through its bounded capability
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Respect existing bootstrap custody before host contact
+      ansible.builtin.command:
+        argv:
+          - '{{ ansible_playbook_python }}'
+          - -c
+          - 'import sys; sys.path.insert(0,sys.argv[1]); import deployment_state; deployment_state.bootstrap_closed()'
+          - '{{ playbook_dir }}/../../applications'
+      changed_when: false
+    - name: Apply only the explicit UPS configuration once
+      ansible.builtin.command:
+        argv:
+          - '{{ ansible_playbook_python }}'
+          - '{{ playbook_dir }}/../ups_deploy.py'
+          - --config
+          - '{{ ups_config }}'
+          - --key
+          - '{{ ups_key }}'
+          - --known-hosts
+          - '{{ ups_known_hosts }}'
+      environment:
+        HOMELAB_UPS_PASSWORD: '{{ lookup("ansible.builtin.env", "HOMELAB_UPS_PASSWORD") }}'
+      register: ups_applied
+      changed_when: '(ups_applied.stdout | from_json).changed | default(false)'
+      no_log: true
+    - name: Report the public configuration outcome
+      ansible.builtin.debug:
+        msg: '{{ ups_applied.stdout | from_json }}'
