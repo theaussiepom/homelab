@@ -68,6 +68,16 @@ class NormalBitwardenCompilerTests(unittest.TestCase):
   with patch.object(Path,'open',side_effect=AssertionError('No private read')),patch('os.open',side_effect=AssertionError('No private FD')):
    self.assertEqual(component_private_inputs.bind(app,{'runtime_environment':raw}),{'files':[],'environment':values})
   self.assertEqual(cfg['deployment']['payload_phases']['vault'],'vault')
+ def test_declared_origin_is_an_explicit_runtime_domain_selection(self):
+  def change(site):
+   site['domains']['vault']='new-vault.example.invalid'
+   site['apps']['vault']['properties']['domain_source']='origin'
+  _,_,app=self.packet(change)
+  self.assertEqual(app['settings']['runtime'],{'schema':'homelab-bitwarden-runtime-v2',
+   'public_origin':'https://new-vault.example.invalid','issuer':'http://localhost','domain_source':'origin'})
+  for invalid in (None, True, 'arbitrary-host'):
+   with self.subTest(value=invalid),self.assertRaisesRegex(ValueError,'component.properties'):
+    self.packet(lambda site:site['apps']['vault']['properties'].update(domain_source=invalid))
  def test_retired_properties_missing_file_role_bad_owner_and_fresh_commissioning_refuse_real_compiler(self):
   changes=[lambda s:s['apps']['vault']['properties'].update(image_id='sha256:'+'a'*64),lambda s:s['apps']['vault']['properties'].update(runtime_env_sha256='a'*64),
    lambda s:s['apps']['vault']['properties'].update(data_uid=True),lambda s:s['apps']['vault']['properties'].update(database_name='invalid;name'),

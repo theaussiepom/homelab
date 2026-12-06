@@ -77,6 +77,37 @@ class PrivateInputTests(unittest.TestCase):
   with patch.object(self.runtime.files,'regular',side_effect=AssertionError('No private read')):
    new=self.builder.bind(app,{'runtime_environment':raw})['environment']
   self.assertEqual(new,expected);self.assertNotIn('TZ',new)
+ def test_declared_vault_origin_is_rendered_without_changing_sealed_bytes(self):
+  from component_private_material import project
+
+  new_origin = 'https://new-vault.example.invalid'
+  vault_key = 'globalSettings__baseServiceUri__vault'
+  for explicit in (None, '', 'https://vault.example.invalid', new_origin):
+   with self.subTest(explicit=explicit):
+    app,_,values = vault()
+    app['input_sources']={'runtime_environment':{'type':'file','path':'/retained/vault.json'}}
+    if explicit is not None:
+     values[vault_key] = explicit
+    supplied = {'runtime_environment':json.dumps(values).encode()}
+    before = project(app,supplied)
+    app['settings']['runtime'].update(public_origin=new_origin,domain_source='origin')
+    expected = dict(values,BW_DOMAIN='new-vault.example.invalid')
+    if explicit:
+     expected[vault_key] = new_origin
+    self.assertEqual(self.builder.bind(app,supplied),{'files':[],'environment':expected})
+    self.assertEqual(project(app,supplied),before)
+    self.assertEqual(json.loads(supplied['runtime_environment']),values)
+  app,_,values = vault()
+  app['settings']['runtime'].update(public_origin=new_origin,domain_source='origin')
+  for field,invalid in ((vault_key,'https://foreign.example.invalid'),('BW_DOMAIN','')):
+   with self.subTest(field=field),self.assertRaises(ValueError):
+    self.builder.bind(app,{'runtime_environment':json.dumps(dict(values,**{field:invalid})).encode()})
+  for field,invalid in (('domain_source',None),('public_origin','http://new-vault.example.invalid'),
+                        ('public_origin','https://new-vault.example.invalid:444')):
+   invalid_app=copy.deepcopy(app)
+   invalid_app['settings']['runtime'][field]=invalid
+   with self.subTest(field=field,value=invalid),self.assertRaises(ValueError):
+    self.builder.bind(invalid_app,{'runtime_environment':json.dumps(values).encode()})
  def test_bitwarden_runtime_v2_is_closed_and_retired_duplicate_authorities_refuse(self):
   for extra,value in [('environment_sha256','a'*64),('runtime_env_file','/var/lib/old'),('extra',True),('schema','homelab-bitwarden-runtime-v1')]:
    app,raw,_=vault();app['settings']['runtime'][extra]=value

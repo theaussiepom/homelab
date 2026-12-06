@@ -1,7 +1,7 @@
 """Disposable Lite/MariaDB smoke test: internal network, synthetic empty database.
 
 No host ports, production paths, real keys, users, clients or SMTP recipients.
-This proves startup/health and a synthetic attachment's persistence only.
+This proves startup, a synthetic public hostname change and attachment persistence.
 """
 import argparse
 import http.client
@@ -22,7 +22,7 @@ IMAGE = 'ghcr.io/bitwarden/lite@sha256:94484fe9382df51ad755151ea360663e922e60a32
 DATABASE = 'mariadb@sha256:805c8e104bd563d5bfa24fadd3f31cd419ea859cb5277f32b5dbf2db714f9ed1'
 
 
-def inside():
+def inside(public_origin=None):
     def fetch(path):
         connection = http.client.HTTPConnection('bitwarden', 8080, timeout=4)
         try:
@@ -34,7 +34,7 @@ def inside():
     deadline = time.monotonic() + 240
     while True:
         try:
-            result = bitwarden.health(fetch, 'http://localhost')
+            result = bitwarden.health(fetch, 'http://localhost', public_origin=public_origin)
             print(json.dumps(result))
             return
         except (OSError, ValueError):
@@ -50,10 +50,11 @@ def docker(*args, timeout=300, **kwargs):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--inside', action='store_true')
+    parser.add_argument('--public-origin')
     parser.add_argument('--tools-image', default='homelab-app-test')
     args = parser.parse_args()
     if args.inside:
-        return inside()
+        return inside(args.public_origin)
     # Inspect only the declared immutable source fixture image.
     docker('image', 'inspect', '--format', '{{json .RepoDigests}}', IMAGE)
     project = 'homelab-bitwarden-fixture-' + uuid.uuid4().hex[:10]
@@ -140,17 +141,24 @@ def main():
                    '--name', seed_name, '--network', 'none', '--read-only',
                    '--cap-drop', 'ALL', '--cpus', '0.5', '--memory', '128m', '--pids-limit', '32',
                    '-v', project + '_data:/data:ro', '--entrypoint', 'python3', args.tools_image, '-c', check)
+            domain = 'new-bitwarden.example.invalid'
+            quote = env_file.read_text()
+            original = "BW_DOMAIN='bitwarden.example.invalid'"
+            if quote.count(original) != 1:
+                raise AssertionError('The synthetic environment must contain one original vault domain')
+            env_file.write_text(quote.replace(original, f"BW_DOMAIN='{domain}'"))
             docker(*command, 'up', '-d', '--pull', 'never', '--no-deps', '--force-recreate', 'bitwarden')
             docker('run', '--rm', '--name', client_name, '--platform', 'linux/amd64',
                    '--network', project + '_default', '--read-only', '--cap-drop', 'ALL',
                    '--security-opt', 'no-new-privileges', '--cpus', '0.5', '--memory', '128m',
                    '--pids-limit', '32', '-v', f'{source}:/source:ro', '--entrypoint', 'python3', args.tools_image,
-                   '/source/tests/bitwarden_runtime_fixture.py', '--inside')
+                   '/source/tests/bitwarden_runtime_fixture.py', '--inside',
+                   '--public-origin', 'https://' + domain)
             docker('run', '--rm', '--platform', 'linux/amd64', '--user', owner,
                    '--name', seed_name, '--network', 'none', '--read-only',
                    '--cap-drop', 'ALL', '--cpus', '0.5', '--memory', '128m', '--pids-limit', '32',
                    '-v', project + '_data:/data:ro', '--entrypoint', 'python3', args.tools_image, '-c', check)
-            print('Synthetic selected Lite / MariaDB startup, restart and recreation preserve the attachment fixture; no native migration acceptance.')
+            print('Synthetic Lite / MariaDB hostname change preserved its identity issuer and the attachment fixture.')
         finally:
             # Only resources with this invocation's random project/name are removed.
             subprocess.run(['docker', 'rm', '-f', client_name, seed_name],

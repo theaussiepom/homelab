@@ -107,6 +107,22 @@ The [upstream watchdog](https://www.zigbee2mqtt.io/guide/installation/15_watchdo
 
 Bitwarden requires `issuer: {protocol: http|https, domain: site_domain_id}`, a `database_name` matching `[A-Za-z0-9_]+`, and positive integers for `data_uid/data_gid`. It supports retained lifecycle only and requires an owned HTTPS origin, a MariaDB connection on port 3306 and the file role runtime_environment. Select its image through software declarations; local image IDs, environment checksums and file locators are not accepted properties. Runtime input must follow the exact homelab-bitwarden-runtime-v2 format. Previously sealed v1 input remains read-only history.
 
+Set optional `domain_source: origin` to take the running vault's hostname from
+the selected HTTPS exposure. Omission requires the original file's `BW_DOMAIN`
+to equal that hostname. Null and other values are refused. With the selection,
+CD preserves the sealed input and renders the selected hostname into the
+application's environment. If a nonempty explicit vault URI is present, it must
+match the retained or selected origin and is rendered to the selected origin.
+The retained credentials, database endpoint, numeric owner and identity issuer
+continue through their usual checks.
+
+Use this property with a planned change to an existing vault's HTTPS exposure.
+After startup, the backend check verifies that the API advertises the selected
+vault, API, identity, notifications and SSO origin. Verify client HTTPS and
+alternate sign-in separately, then re-enrol WebAuthn credentials for the new
+hostname. Return the public exposure to the previous hostname through CD if the
+cutover needs to be reversed.
+
 ## PegaProx and WiNet
 
 PegaProx requires `trusted_proxy: {app: id, interface: role}`. That reference must select a Traefik role with a physical private IPv4 address different from the PegaProx web address. Unspecified, loopback, link-local and multicast addresses are rejected. The database_key file must still be selected. The Pega backend web listener also requires a private management address.

@@ -36,7 +36,7 @@ def _jdbc(value):
 def validate(adapter, properties, *, partial=False):
     require(isinstance(adapter, str) and adapter in ADAPTERS and type(partial) is bool,
             'component.properties')
-    optional = {'cloudbeaver': ('mariadb_jdbc',),
+    optional = {'cloudbeaver': ('mariadb_jdbc',), 'bitwarden': ('domain_source',),
                 'pegaprox': ('trust_proxmox_ca',)}.get(adapter, ())
     fields = FIELDS[adapter]
     closed(properties, () if partial else fields, (*fields, *optional) if partial else optional)
@@ -66,6 +66,8 @@ def validate(adapter, properties, *, partial=False):
         if 'mariadb_jdbc' in properties:
             _jdbc(properties['mariadb_jdbc'])
     elif adapter == 'bitwarden':
+        if 'domain_source' in properties:
+            require(properties['domain_source'] == 'origin', 'component.properties')
         if 'issuer' in properties:
             closed(properties['issuer'], ('protocol', 'domain'))
             require(identifier(properties['issuer']['domain']), 'component.reference')
@@ -159,6 +161,8 @@ def _bitwarden(resolver, app, value):
     issuer = value['issuer']['protocol'] + '://' + host(resolver.site['domains'][domain])
     public = _origin(app)
     runtime = {'schema': 'homelab-bitwarden-runtime-v2', 'public_origin': public, 'issuer': issuer}
+    if 'domain_source' in value:
+        runtime['domain_source'] = value['domain_source']
     settings = {'schema': 'homelab-bitwarden-runtime-v2',
         'bind_address': resolver.role_address(app, 'web_interface'),
         'database_server': database['target']['address'], 'database_provider': 'mysql',

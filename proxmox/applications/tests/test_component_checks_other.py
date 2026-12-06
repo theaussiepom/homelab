@@ -27,6 +27,12 @@ class BackendUnits(unittest.TestCase):
   with self.assertRaises(ComponentError):rows('authentik',v)
   v=case('zabbix');v['app']['listeners']['web_listener']['publication_address']='198.18.44.9'
   with self.assertRaises(ComponentError):rows('zabbix',v)
+ def test_bitwarden_checks_the_selected_public_origin_through_its_backend(self):
+  v=case('bitwarden')
+  v['app']['settings']['runtime'].update(domain_source='origin',public_origin='https://vault.example.invalid')
+  with patch.object(h,'_backend',return_value='http://198.18.44.8:8080'):
+   self.assertEqual(rows('bitwarden',v)[0]['argv'][-5:],[
+    '--issuer',v['app']['settings']['runtime']['issuer'],'--backend','--public-origin','https://vault.example.invalid'])
  def test_proxy_probe_is_the_declared_local_ping_not_public_dashboard(self):
   self.assertEqual(rows('traefik')[0]['argv'][-1],'http://127.0.0.1:8082/ping')
   r=rows('traefik')[0];self.assertEqual(r['expect'],'OK');self.assertNotIn('dashboard',repr(r))
