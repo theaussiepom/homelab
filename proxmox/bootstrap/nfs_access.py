@@ -13,11 +13,13 @@ from bootstrap import HERE, ROOT, Refused
 import cd_access
 
 
-def setup(repository, environments, host, runner, out, *, capability='nfs'):
-    # Both root-only capabilities use the same retained-key/protected-secret
+def setup(repository, environments, host, runner, out, *, capability='nfs', node=None):
+    # Root-only capabilities use the same retained-key/protected-secret
     # transport. Callers cannot supply an arbitrary playbook, command or Secret.
-    if capability not in ('nfs', 'backup'):
+    if capability not in ('nfs', 'backup', 'ups'):
         raise Refused('Select a supported restricted host capability')
+    if capability == 'ups' and (not isinstance(node,str) or not re.fullmatch('[a-z][a-z0-9-]{0,62}',node)):
+        raise Refused('Name the existing Proxmox host for UPS bootstrap')
     os.umask(0o077)
     if (not re.fullmatch(r'[A-Za-z0-9-]+/[A-Za-z0-9_.-]+',repository)
             or not environments or len(set(environments)) != len(environments)
@@ -41,11 +43,15 @@ def setup(repository, environments, host, runner, out, *, capability='nfs'):
         import backup_access
         extra = backup_access.bundle(out)
         mounts = []
+    elif capability == 'ups':
+        import ups_access
+        extra = {**ups_access.bundle(out), 'ups_node':node}
+        mounts = []
     else:
         extra = {'nfs_helper_source':'/src/proxmox/applications/nfs_host_helper.py',
                  'nfs_evidence':'/evidence'}
         mounts = ['-v',str(ROOT/'proxmox/applications/nfs_host_helper.py')+':/src/proxmox/applications/nfs_host_helper.py:ro']
-    secret = {'nfs':'PROXMOX_NFS_SSH_KEY','backup':'PROXMOX_BACKUP_SSH_KEY'}[capability]
+    secret = {'nfs':'PROXMOX_NFS_SSH_KEY','backup':'PROXMOX_BACKUP_SSH_KEY','ups':'PROXMOX_UPS_SSH_KEY'}[capability]
     with tempfile.TemporaryDirectory(prefix='homelab-nfs-secret-') as private:
         extra[capability+'_secret_transport'] = '/secret-transport'
         args = ['docker','run','--rm','--platform','linux/amd64','--read-only','--cap-drop','ALL','--security-opt','no-new-privileges',

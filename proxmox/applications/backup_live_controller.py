@@ -69,11 +69,19 @@ def member(name, cfg, group, generation, stamp, operation, dependencies, destina
             write_new(work/'BACKUP-HOLD.json', hold); holds[work] = hold
             send('pause'); receive('paused')
             with view_lease(cfg, generation, evidence) as views:
-                send('capture', views=views)
-                captured_row = receive('captured')
-                captured = captured_row['data_manifest_sha256']
-                import backup_file_pairs
-                file_pairs = backup_file_pairs.validate_produced(group, name, captured_row['file_pairs'])
+                try:
+                    send('capture', views=views)
+                    captured_row = receive('captured')
+                    captured = captured_row['data_manifest_sha256']
+                    import backup_file_pairs
+                    file_pairs = backup_file_pairs.validate_produced(group, name, captured_row['file_pairs'])
+                except BaseException:
+                    # EOF cancels native export/copy work and runs the worker's
+                    # resume/cleanup finally blocks while its views still exist.
+                    # Never unmount a view underneath a live reader on shutdown.
+                    stopped = peer; peer = None
+                    controller.reap({name: stopped}, success=False, deadline=time.monotonic()+180)
+                    raise
             send('resume'); receive('resumed')
             captures = {**{key: row['data_manifest_sha256'] for key, row in dependencies.items()}, name: captured}
             required = backup_group.required_members(group, name)

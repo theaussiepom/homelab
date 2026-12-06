@@ -352,3 +352,9 @@ For a host policy already managed by HomeLab, use the separate [host firewall CD
 ## Restricted NFS attachment
 
 [Set up the dedicated NFS capability](NFS-ATTACHMENT.md) through `bootstrap nfs-access`. Bootstrap owns its separate Ed25519 key, forced host helper, pinned trust and protected Environment secret. Ordinary guest Infrastructure attaches configured NFS binds before the saved provider plan; bootstrap does not attach application storage.
+
+## Optional UPS client
+
+[Install the standard NUT client](../../docs/operations/host-ups.md) through
+`bootstrap ups-access`, then maintain its closed settings through protected CD.
+The packaged monitor owns shutdown events; no custom systemd unit is installed.

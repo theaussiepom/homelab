@@ -1,0 +1,19 @@
+schema: homelab-host-ups-v1
+enabled: true
+node: example-pve
+host_address: 198.18.25.10
+server:
+  address: 198.18.25.2
+  port: 3493
+  ups: ups
+  username: monitor
+on_battery_seconds: 300
+cleanup_timeout_seconds: 180
+cleanup_failure: continue-shutdown
+backup:
+  runner_vmid: 900
+  runner_hostname: example-runner
+  actor_uid: 1000
+  actor: runner
+  group: nightly
+  members: [610, 611]

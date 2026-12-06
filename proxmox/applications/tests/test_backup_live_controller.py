@@ -99,6 +99,38 @@ class LiveControllerTests(unittest.TestCase):
         self.assertTrue(cancel_seen.is_set())
         self.assertFalse((self.operation/'complete.json').exists())
 
+    def test_failed_capture_settles_reader_before_releasing_its_view(self):
+        """A live reader waits for EOF and finishes cleanup before lease exit."""
+        peers = []; observations = []; settled = self.fixture.tmp/'reader-settled'
+        program = fixture_controller.PEER.replace(
+            "    command=json.loads(sys.stdin.readline());assert command['action']==action",
+            "    raw=sys.stdin.readline()\n"
+            "    if not raw:\n"
+            "        open(sys.argv[3], 'x').write('resumed and stopped')\n"
+            "        break\n"
+            "    command=json.loads(raw);assert command['action']==action")
+        def launch(argv, **kwargs):
+            peer = subprocess.Popen([sys.executable, '-c', program, 'one', '', str(settled)], **kwargs)
+            peers.append(peer)
+            return peer
+        @contextmanager
+        def views(*args):
+            try:
+                yield []
+            finally:
+                observations.append((peers[0].poll(), settled.exists()))
+        # The real pipe protocol rejects missing capture metadata while the
+        # synthetic worker is still waiting for the next command.
+        with patch.object(backup_controller, 'command', return_value=['peer']), \
+                patch.object(backup_controller, 'controls', return_value={}):
+            result = live.member('one', self.fixture.cfg['one'], self.group, 'a'*32, 1,
+                self.operation, {}, {}, self.holds, time.monotonic()+10, 10, launch, views, threading.Event())
+        self.assertEqual(result['status'], 'failed')
+        self.assertEqual(observations, [(0, True)], 'Cannot release a view with its reader alive')
+        self.assertEqual(settled.read_text(), 'resumed and stopped')
+        self.assertTrue((self.fixture.state/'610/BACKUP-HOLD.json').exists())
+        self.assertFalse((self.operation/'one/complete.json').exists())
+
     def test_successful_dependencies_are_bound_before_start_and_failure_skips_only_dependents(self):
         self.group['dependencies']['one'] = ['two']
         with self.assertRaises(ValueError):

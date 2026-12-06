@@ -93,6 +93,24 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(len(list(operation.glob('*.closed.json'))), 2)
         self.assertFalse(list(self.state.glob('*/BACKUP-HOLD.json')))
 
+    def test_shutdown_gate_refuses_even_linked_or_malformed_marker(self):
+        gate = self.tmp/'shutdown'
+        with patch.object(controller, 'Path', return_value=gate):
+            controller.shutdown_open()
+            gate.write_bytes(b'not a success receipt')
+            with self.assertRaisesRegex(ValueError, 'host shutdown'): controller.shutdown_open()
+            gate.unlink(); gate.symlink_to(self.tmp/'absent')
+            with self.assertRaisesRegex(ValueError, 'host shutdown'): controller.shutdown_open()
+
+    def test_shutdown_gate_rechecked_under_locks_before_admission(self):
+        with patch.object(controller, 'shutdown_open', side_effect=[None, ValueError('closed')]) as gate, \
+                patch.object(controller, 'admit') as admission:
+            with self.assertRaisesRegex(ValueError, 'closed'):
+                controller.run(self.path, admission=admission)
+            self.assertEqual(gate.call_count, 2)
+            admission.assert_not_called()
+        self.assertFalse((self.state/'backup-groups').exists())
+
     def test_preflight_failure_has_no_window_but_partial_capture_preserves_all_holds(self):
         with self.assertRaises(ValueError): self.execute('prepared')
         latest = self.state/'backup-groups'/(self.value['group']['name']+'-latest-failure.json')
