@@ -78,7 +78,9 @@ class FixtureProtocolTests(unittest.TestCase):
   commands=[argv for argv,_ in calls];compose=[c[c.index('-f')+2:]for c in commands if c[0]=='compose']
   self.assertEqual(compose,[['config','--quiet'],['up','-d','--pull','never'],['restart','bitwarden'],['up','-d','--pull','never','--no-deps','--force-recreate','bitwarden'],['down','--volumes','--remove-orphans','--timeout','10']])
   # Fixture-only offline cached-image flags are not the production start policy.
-  clients=[c for c in commands if c[0]=='run'and c[-1]=='--inside'];self.assertEqual(len(clients),3)
+  clients=[c for c in commands if c[0]=='run'and '--inside'in c];self.assertEqual(len(clients),3)
+  self.assertEqual([c[c.index('--inside'):]for c in clients],[
+   ['--inside'],['--inside'],['--inside','--public-origin','https://new-bitwarden.example.invalid']])
   for c in [c for c in commands if c[0]=='run']:
    self.assertIn('--read-only',c);self.assertEqual(c[c.index('--cap-drop')+1],'ALL');self.assertEqual(c[c.index('--memory')+1],'128m');self.assertEqual(c[c.index('--pids-limit')+1],'32')
   seeds=[c for c in commands if c[0]=='run'and'-c'in c];self.assertEqual(len(seeds),3)

@@ -267,8 +267,10 @@ def _cloudbeaver(app, compose_file):
 
 def _bitwarden(app, compose_file):
     require(app['lifecycle']=='retained','component.health-lifecycle')
+    runtime = app['settings']['runtime']
+    public = ['--public-origin', runtime['public_origin']] if runtime.get('domain_source') == 'origin' else []
     return [_row('Bitwarden alive/config/identity',['python3','/opt/homelab-app/bitwarden.py','--origin',
-        _backend(app,8080),'--issuer',app['settings']['runtime']['issuer'],'--backend'],'"status": "passed"')]
+        _backend(app,8080),'--issuer',runtime['issuer'],'--backend',*public],'"status": "passed"')]
 
 
 def _pegaprox(app, compose_file):

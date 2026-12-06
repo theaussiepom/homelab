@@ -87,7 +87,7 @@ def service_configuration(service, *, environment, ports, data_sources):
 
 
 
-def health(fetch, issuer):
+def health(fetch, issuer, *, public_origin=None):
     """A passing result proves only these unauthenticated response contracts."""
     observed_version = None
     for path in ENDPOINTS:
@@ -110,6 +110,13 @@ def health(fetch, issuer):
                     or any(ord(char) < 32 for char in observed_version)
                 ):
                     raise ValueError("Bitwarden must report its current API version")
+                if public_origin is not None:
+                    environment = value.get("environment")
+                    if (not isinstance(environment, dict) or environment.get("vault") != public_origin
+                            or not all(isinstance(environment.get(key), str)
+                                       and environment[key].startswith(public_origin + "/")
+                                       for key in ("api", "identity", "notifications", "sso"))):
+                        raise ValueError("Bitwarden advertises a different public origin")
             elif value.get("issuer") != issuer:
                 raise ValueError("Bitwarden retained identity issuer differs")
     return {
@@ -169,10 +176,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin", required=True)
     parser.add_argument("--issuer", required=True)
+    parser.add_argument("--public-origin")
     parser.add_argument("--backend", action="store_true")
     args = parser.parse_args()
     try:
-        result = health(reader(args.origin, args.backend), args.issuer)
+        result = health(reader(args.origin, args.backend), args.issuer, public_origin=args.public_origin)
     except (ValueError, OSError):
         parser.exit(1, "Bitwarden health contract failed; inspect privately.\n")
     print(json.dumps(result))

@@ -1,6 +1,7 @@
 """Synthetic Bitwarden preservation and unauthenticated health contracts."""
 
 import copy
+import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import shutil
@@ -68,6 +69,31 @@ class BitwardenHealthTests(unittest.TestCase):
             changed[path] = response
             with self.subTest(path=path), self.assertRaises(ValueError):
                 bitwarden.health(changed.__getitem__, **expected)
+
+    def test_selected_public_origin_must_match_every_advertised_endpoint(self):
+        origin = "https://vault.example.invalid"
+        environment = {"vault": origin, **{
+            key: f"{origin}/{key}" for key in ("api", "identity", "notifications", "sso")
+        }}
+        responses = {
+            "/api/alive": (200, b'"alive"'),
+            "/identity/.well-known/openid-configuration": (
+                200, b'{"issuer":"http://localhost"}'
+            ),
+        }
+
+        def check(advertised):
+            responses["/api/config"] = (200, json.dumps({
+                "version": "2026.11.0", "environment": advertised,
+            }).encode())
+            return bitwarden.health(responses.__getitem__, "http://localhost", public_origin=origin)
+
+        self.assertEqual(check(environment)["status"], "passed")
+        for advertised in (None, dict(environment, vault="https://old.example.invalid"),
+                           dict(environment, identity=origin + ".other.invalid/identity"),
+                           dict(environment, sso=None)):
+            with self.subTest(advertised=advertised), self.assertRaisesRegex(ValueError, "public origin"):
+                check(advertised)
 
     def test_backend_health_requires_explicit_private_literal(self):
         self.assertTrue(
