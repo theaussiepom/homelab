@@ -285,6 +285,13 @@ def files(app, *, secrets, public_ca=None, route_cas=None, route_plan=None):
         selected['registration_guard'] = True
     static = foundation.ingress_static(selected, token)
     dynamic = discovery.shared(shared)
+    if 'fallback_wildcard_domain' in acme:
+        zone = discovery.hostname(acme['fallback_wildcard_domain'])
+        require(len(zone) <= 251 and not zone.rsplit('.', 1)[-1].isdigit(),
+                'Use a DNS domain for the fallback wildcard certificate')
+        dynamic['tls']['stores'] = {'default': {'defaultGeneratedCert': {
+            'resolver': 'letsencrypt', 'domain': {'main': '*.' + zone},
+        }}}
     trust = shared['transports']
     if 'private_tls_relays' in settings:
         trust = {**trust, **_private_tls(app, route_plan['transports'], static, dynamic)}

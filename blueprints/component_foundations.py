@@ -147,7 +147,8 @@ def validate(adapter, value, *, partial=False):
                 require(discovery['local_directory'] != discovery['mirror_directory'], 'component.property')
                 require(discovery['scope'] == 'all-guests', 'component.property')
         if 'acme' in value:
-            row = closed(value['acme'], ('email', 'resolvers'), ('propagation_timeout_seconds',))
+            row = closed(value['acme'], ('email', 'resolvers'),
+                         ('propagation_timeout_seconds', 'fallback_wildcard_domain'))
             require(isinstance(row['email'], str) and re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', row['email']),
                     'component.property')
             require(isinstance(row['resolvers'], list) and 1 <= len(row['resolvers']) <= 3, 'component.property')
@@ -155,6 +156,9 @@ def validate(adapter, value, *, partial=False):
                 types.endpoint(ref)
             if 'propagation_timeout_seconds' in row:
                 types.integer(row['propagation_timeout_seconds'], 120, 2100)
+            if 'fallback_wildcard_domain' in row:
+                with at('acme', 'fallback_wildcard_domain'):
+                    require(identifier(row['fallback_wildcard_domain']), 'component.reference')
         if 'private_tls_relays' in value:
             relays = value['private_tls_relays']
             require(isinstance(relays, dict) and 1 <= len(relays) <= 16,
@@ -348,6 +352,14 @@ def bind(resolver):
                     require(address not in addresses, 'component.dns-endpoint')
                     addresses.append(address)
                 values['acme']['resolvers'] = addresses
+                if 'fallback_wildcard_domain' in props['acme']:
+                    with at('acme', 'fallback_wildcard_domain'):
+                        domain = props['acme']['fallback_wildcard_domain']
+                        require(domain in resolver.site['domains'], 'component.reference')
+                        zone = host(resolver.site['domains'][domain]).lower()
+                        require('.' in zone and len(zone) <= 251 and not zone.rsplit('.', 1)[-1].isdigit(),
+                                'component.hostname')
+                        values['acme']['fallback_wildcard_domain'] = zone
                 values['route_ca_files'] = {}
                 routes = getattr(resolver, 'exposure_values', {}).get('routes', {}).get(app_id, {})
                 middleware = getattr(resolver, 'exposure_values', {}).get('middlewares', {})

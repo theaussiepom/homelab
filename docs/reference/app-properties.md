@@ -58,6 +58,7 @@ The optional `client_access` list preserves order, defaults to [] and accepts at
 | acme.email | Non-whitespace email with one @ and dotted domain |
 | acme.resolvers | 1–3 endpoint references that resolve to unique IPv4 DNS sockets on port 53 using TCP/UDP |
 | acme.propagation_timeout_seconds | Optional integer 120–2100; omission preserves the adapter default |
+| `acme.fallback_wildcard_domain` | Optional reference to a site `domains` entry with a dotted DNS name of at most 251 characters and a nonnumeric final label. Omit the field to keep Traefik's built-in fallback. Null, IP addresses and literal wildcard names are rejected. |
 | private_tls_relays | Optional map of 1–16 named relays. Omission leaves the listener set unchanged. |
 | `private_tls_relays.<id>.domain` | Required site domain reference. The relay accepts this TLS server name. |
 | `private_tls_relays.<id>.port` | Required TCP listen port from 1 through 65535. Each relay on the app needs a distinct port. |
@@ -66,6 +67,21 @@ The optional `client_access` list preserves order, defaults to [] and accepts at
 | `private_tls_relays.<id>.transport` | Optional named TLS transport. With this field, Traefik terminates client TLS and opens a new TLS connection to the target. The transport must declare a server name and either context trust or a public certificate. Without this field, Traefik forwards TLS unchanged. |
 
 The current adapter requires the selected `cloudflare_dns_token` and `proxmox_token` roles; a route selecting `cloudflare-source` middleware also requires `cloudflare_origin_token`. Use the canonical [private-role inventory](identity-and-secrets.md#adapter-private-roles) and [Cloudflare boundary requirements](policies.md#cloudflare-source-boundary) when selecting those inputs. It obtains provider trust and the API endpoint from its context, and route-specific CAs from transport policies. You cannot supply those CAs through arbitrary runtime files.
+
+Select `acme.fallback_wildcard_domain` to issue one certificate for the direct
+subdomains of the selected name using the existing Let's Encrypt DNS challenge.
+The DNS credential must already be able to manage the challenge for this name.
+Traefik uses the certificate when it has no matching certificate for the
+requested name. Once issuance succeeds, a direct subdomain that already resolves
+to ingress and has no matching router gets Traefik's normal HTTPS 404. This
+setting creates no DNS records, routers or access rules. The wildcard covers
+one label below the selected name.
+
+After first installation or a change through CD, verify certificate trust,
+an unmatched hostname and existing protected routes on the deployed ingress.
+Issuance can finish after Traefik starts. Omitting the setting on a later
+deployment removes the explicit fallback selection. Traefik can still serve a
+matching wildcard from its retained ACME store.
 
 A private relay requires the `management_interface` role at an address distinct
 from the frontend. Reference the relay ID as an app endpoint when declaring
