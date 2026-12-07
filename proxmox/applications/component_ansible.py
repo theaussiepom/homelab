@@ -47,10 +47,12 @@ def completed_failure(error, log, hostname):
         recap[1]) is not None
 
 
-def variables(cfg, phase, *, payload=None, previously_owned=False, initialize_runtime=False):
+def variables(cfg, phase, *, payload=None, previously_owned=False, initialize_runtime=False,
+              materialize_bitwarden_artwork=True):
     """Derive one admitted phase from its bound payload and runtime descriptor."""
     phases = component_guest.phases(cfg)
     require(phase in phases and type(previously_owned) is bool and type(initialize_runtime) is bool
+            and type(materialize_bitwarden_artwork) is bool
             and (not initialize_runtime or previously_owned and phase in cfg['deployment']['payload_phases']),
             'Select one actual component phase')
     app = copy.deepcopy(cfg['app'])
@@ -190,7 +192,7 @@ def variables(cfg, phase, *, payload=None, previously_owned=False, initialize_ru
                 '--compose', '/opt/homelab-app/'+selected['project_file'],
                 '--service', selected['identity']['services']['pegaprox']]}
     if selected['adapter']=='bitwarden':
-        if 'web_theme' in selected['settings']:
+        if materialize_bitwarden_artwork and 'web_theme' in selected['settings']:
             import bitwarden_theme_assets
             result['component_bitwarden_artwork'] = bitwarden_theme_assets.material(selected['settings']['web_theme'])
         environment=bitwarden_runtime.environment_bytes(regular(payload.directory/'bitwarden-environment.json',private=True),
