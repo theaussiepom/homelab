@@ -81,7 +81,10 @@ class WorkflowIntegrationTests(unittest.TestCase):
         job, defaults = w.phase_recipe()
         import hashlib
         self.assertEqual(hashlib.sha256(json.dumps(job['steps'][:7],sort_keys=True).encode()).hexdigest(),w.SHARED_SETUP_SHA256)
-        self.assertEqual(set(job['steps'][7]['env']),{'GUEST','PHASE','DISABLED'})
+        self.assertEqual(set(job['steps'][7]['env']),{'GUEST','PHASE','DISABLED','VAULT_ASSET_TOKEN'})
+        self.assertEqual(job['steps'][7]['env']['VAULT_ASSET_TOKEN'], '${{ github.token }}')
+        self.assertTrue(all('VAULT_ASSET_TOKEN' not in step.get('env', {})
+                            for index, step in enumerate(job['steps']) if index != 7))
         self.assertEqual(set(job['steps'][8]['env']),{'GUEST','PHASE','PROXMOX_NFS_SSH_KEY',*w.COMMON_SECRETS})
         self.assertEqual(defaults, {'run': {'shell': 'bash'}})
         actions = w.composite_actions(job)
