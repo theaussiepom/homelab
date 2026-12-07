@@ -83,3 +83,10 @@ class WebThemeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root, patch.object(theme, 'ROOT', Path(root)), \
                 patch.object(theme, 'vendor_files', return_value=self.vendor), self.assertRaises(ValueError):
             theme.prepare(self.image, self.brand | {'icon':{'sha256':'0'*64}}, self.assets)
+
+    def test_guest_cli_rejects_a_foreign_image_before_reading_or_writing(self):
+        import io
+        import runpy
+        data = {'image': 'example/foreign:latest', 'theme': self.brand, 'assets': self.assets}
+        with patch.object(sys, 'stdin', io.StringIO(json.dumps(data))), self.assertRaises(ValueError):
+            runpy.run_path(theme.__file__, run_name='__main__')

@@ -54,3 +54,11 @@ class ReleaseTests(unittest.TestCase):
         response.url = 'http://invalid.example'
         with patch.object(assets, 'urlopen', return_value=response), self.assertRaises(ValueError):
             assets.fetch('example/site', 12, 'example')
+
+    def test_unselected_cli_phase_needs_no_download(self):
+        import runpy
+        with tempfile.TemporaryDirectory() as folder:
+            packet = Path(folder) / 'packet.json'
+            packet.write_text(json.dumps({'files': {'site.json': json.dumps({'deployment': {'applications': {}}})}}))
+            with patch.object(sys, 'argv', ['bitwarden_theme_assets.py', str(packet), 'preparation']):
+                runpy.run_path(assets.__file__, run_name='__main__')
