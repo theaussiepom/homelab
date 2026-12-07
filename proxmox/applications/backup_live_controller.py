@@ -1,14 +1,16 @@
 """Bounded guest-owned recovery; a peer failure cannot abort unrelated guests."""
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from pathlib import Path
+import re
 import time
 import subprocess
 import threading
 
 import backup_group
+import backup_snapshot_host
 import backup_view_client
 from backup_group import require
-from private_io import encoded, private_directory, private_writer, regular, sha, sync, write_new
+from private_io import decode_json, digest, encoded, private_directory, private_writer, regular, sha, sync, write_new
 
 
 def budget(group, admitted):
@@ -37,6 +39,61 @@ def destination(cfg):
     job = cfg['app']['backup']['job']; row = job['destination']
     return {**{field: row[field] for field in ('server', 'port', 'datastore')},
             'namespace': row['namespace']+'/'+job['group']['member']}
+
+
+def quarantine_receipt(group, name, generation, evidence, hold, settlement):
+    """Bind a terminal worker report to the exact failed window and released host views."""
+    require(isinstance(settlement, dict) and set(settlement) == {'readback_sha256', 'settled_sha256', 'pending_sha256'},
+            'Use the complete terminal readback settlement report')
+    attempts = settlement['readback_sha256']
+    require(isinstance(attempts, list) and len(attempts) == 2
+            and all(isinstance(value, str) and re.fullmatch('[0-9a-f]{64}', value) for value in attempts)
+            and attempts[0] != attempts[1], 'Bind the two distinct readback attempt records')
+    expected = {'schema': 'homelab-backup-settled-v1', 'generation': generation, 'services_resumed': True,
+                'staging_cleanup': 'complete', 'backup_success': False}
+    require(settlement['settled_sha256'] == digest(encoded(expected))
+            and settlement['pending_sha256'] == digest(encoded({'generation': generation})),
+            'Bind resumed services, settled staging and the exact pending generation')
+    view = regular(evidence/'file-view-released.json', private=True)
+    require(decode_json(view) == {'schema': backup_snapshot_host.SCHEMA,
+            'generation': generation, 'status': 'released'}, 'Require acknowledged release of the failed host file views')
+    recovery = regular(evidence/'recovery-set.json', private=True)
+    recovered = decode_json(recovery)
+    require(recovered['name'] == group['name'] and recovered['generation'] == generation
+            and recovered['member'] == name, 'Bind the exact failed archive recovery set')
+    return {'schema': 'homelab-backup-quarantine-v1', 'group': group['name'], 'member': name,
+            'generation': generation, 'guest': group['members'][name], 'settlement': settlement,
+            'backup_hold_sha256': digest(hold), 'file_views_released_sha256': digest(view),
+            'recovery_set_sha256': digest(recovery), 'automatic_replay': False}
+
+
+def quarantined(group, name, attempts):
+    """Accept only a prior settled readback quarantine, with its original hold intact."""
+    from custody_records import read_existing
+    row = group['members'][name]
+    path = Path(row['state_root'])/str(row['vmid'])/'BACKUP-HOLD.json'
+    if not path.exists() and not path.is_symlink():
+        return None
+    hold = read_existing(path)
+    marker = decode_json(hold)
+    generation = marker.get('generation') if isinstance(marker, dict) else None
+    require(isinstance(generation, str) and re.fullmatch('[0-9a-f]{32}', generation),
+            'Preserve unresolved or pending custody')
+    local = Path(row['state_root'])/'backup-groups'
+    operation = (local if marker.get('operation') == str(local/generation) else attempts)/generation
+    evidence = operation/name
+    require(marker == {'schema': 'homelab-backup-window-v1', 'generation': generation,
+                        'operation': str(operation), 'member': name}, 'Preserve unresolved or pending custody')
+    proof = evidence/'quarantine.json'
+    if not proof.exists() and not proof.is_symlink():
+        return None
+    for directory in (operation.parent, operation, evidence):
+        private_directory(directory)
+    raw = read_existing(proof)
+    value = decode_json(raw)
+    require(value == quarantine_receipt(group, name, generation, evidence, hold, value.get('settlement')),
+            'Preserve a foreign or changed backup quarantine')
+    return hold, value
 
 
 def member(name, cfg, group, generation, stamp, operation, dependencies, destinations,
@@ -89,7 +146,17 @@ def member(name, cfg, group, generation, stamp, operation, dependencies, destina
                                              {key: destinations[key] for key in required})
             write_new(evidence/'recovery-set.json', encoded(recovery))
             send('upload', group=recovery)
-            require(receive('uploaded')['data_manifest_sha256'] == captured,
+            uploaded = receive('uploaded')
+            if uploaded['stage'] == 'readback-failed':
+                finished = peer; peer = None
+                controller.reap({name: finished}, success=True, deadline=deadline)
+                require(not cancel.is_set() and regular(work/'BACKUP-HOLD.json', private=True) == hold,
+                        'Keep the original hold until worker settlement is certain')
+                record = quarantine_receipt(group, name, generation, evidence, hold, uploaded['settlement'])
+                write_new(evidence/'quarantine.json', encoded(record))
+                return {'status': 'quarantined', 'member': name, 'generation': generation,
+                        'failed_generation': generation, 'window_opened': True, 'automatic_replay': False}
+            require(uploaded['data_manifest_sha256'] == captured,
                     'The accepted readback must match this guest capture')
             send('finish'); stage = 'complete'
             finished = peer; peer = None
@@ -118,13 +185,19 @@ def member(name, cfg, group, generation, stamp, operation, dependencies, destina
 
 
 def run(group, admitted, generation, stamp, operation, holds, deadline, lease_seconds,
-        *, launch=subprocess.Popen, view_lease=backup_view_client.lease, execute=member):
+        *, launch=subprocess.Popen, view_lease=backup_view_client.lease, execute=member, quarantine=None):
     """At most two guests do expensive work; database dependents start after success."""
     backup_group.configuration(group)
     require('dependencies' in group and set(admitted) == set(group['members']),
             'Use complete live recovery membership')
     destinations = {name: destination(cfg) for name, (cfg, _) in admitted.items()}
-    pending = set(admitted); results = {}; running = {}; cancel = threading.Event()
+    results = {}
+    for name, record in (quarantine or {}).items():
+        result = {'status': 'quarantined', 'member': name, 'generation': generation,
+                  'failed_generation': record['generation'], 'window_opened': False, 'automatic_replay': False}
+        write_new(operation/(name+'-quarantined.json'), encoded(result))
+        results[name] = result
+    pending = set(admitted)-set(results); running = {}; cancel = threading.Event()
     with ThreadPoolExecutor(max_workers=2, thread_name_prefix='backup-member') as workers:
         try:
             while pending or running:

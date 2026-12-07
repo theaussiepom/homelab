@@ -111,6 +111,25 @@ close their own holds. The group's final result reports failures honestly.
 The duration bound covers total declared work and the longest dependency chain;
 it is an upper bound, not a prediction of nightly duration.
 
+The worker compares the restored and staged files independently against the
+sealed manifest. Each readback receipt identifies the snapshot, the command
+result and any missing, extra or changed files on either side. It stores
+relative paths, lengths and hashes in private staging before removing scratch.
+If the staged files match and the first restore exits unsuccessfully or returns
+a different file manifest, the worker may read the **same** encrypted snapshot
+once more. It must first release the owned readback directory and have space
+for another read. The retry shares the existing upload and readback time
+budget. Capture, export and upload each run at most once for that generation.
+
+If the second read fails verification, the controller can quarantine that
+member after the worker confirms cleanup and resumed services, the worker
+exits successfully from its failure-reporting path, and host file-view release
+is confirmed. The failed generation, staged export, PBS snapshot and both
+custody markers are retained. Later schedules skip that member and its
+dependents and continue independent backups. The group still reports an
+incomplete result. An unrecognized hold, a lost connection or uncertain
+cleanup still requires operator review.
+
 Read-only views are created atomically from only the selected owning datasets
 within one ZFS pool. Exact snapshot names, generation property and GUIDs bind
 cleanup. Existing names, changed identities or uncertain creation are preserved;

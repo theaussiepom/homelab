@@ -1,5 +1,6 @@
 """Worker live flow uses selected views and completes without stopping apps."""
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -80,6 +81,132 @@ class LiveWorkerTests(unittest.TestCase):
             self.assertTrue((self.fixture.root/('a'*32)/'failed.json').exists())
             self.assertFalse((self.fixture.root/('a'*32)/'live-copies').exists())
             self.assertFalse(any('stop' in argv or 'start' in argv for argv,_,_ in self.engine.calls))
+
+    def test_readback_retries_only_the_same_archive_and_records_differences(self):
+        native = self.engine.run
+        reads = []
+        def fail_first(argv, **options):
+            native(argv, **options)
+            if argv[3:4] != ['recovery.pxar']:
+                return
+            reads.append(argv)
+            if len(reads) == 1:
+                restored = Path(argv[4])
+                (restored/'inventory.json').write_text('changed')
+                (restored/'group.json').unlink()
+                (restored/'extra').write_text('extra')
+        self.engine.run = fail_first
+        self.assertEqual(self.execute()['status'], 'uploaded')
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(reads[0], reads[1])
+        self.assertEqual(sum(argv[:2] == ['proxmox-backup-client', 'backup']
+                             for argv, _, _ in self.engine.calls), 1)
+        attempt = self.fixture.root/('a'*32)
+        first, second = [json.loads((attempt/f'readback-{index}.json').read_text()) for index in (1, 2)]
+        self.assertEqual(first['staged']['status'], 'matched')
+        files = first['restored']['files']
+        self.assertEqual(set(files), {'inventory.json', 'group.json', 'extra'})
+        self.assertIsNone(files['group.json']['actual'])
+        self.assertIsNone(files['extra']['expected'])
+        self.assertNotEqual(files['inventory.json']['expected']['sha256'], files['inventory.json']['actual']['sha256'])
+        self.assertEqual(second['restored']['status'], 'matched')
+        self.assertEqual(json.loads((attempt/'complete.json').read_text())['readback_attempts'], 2)
+
+    def test_failed_retry_attests_only_after_exact_pending_and_cleanup(self):
+        self.engine.failure = 'corrupt_readback'
+        with self.assertRaises(subject.ReadbackUnverified) as failed:
+            self.execute()
+        attempt = self.fixture.root/('a'*32)
+        from private_io import sha
+        self.assertEqual(failed.exception.settlement, {
+            'pending_sha256': sha(self.fixture.root/'PENDING'), 'settled_sha256': sha(attempt/'settled.json'),
+            'readback_sha256': [sha(attempt/f'readback-{index}.json') for index in (1, 2)]})
+        self.assertFalse((attempt/'readback').exists())
+        self.assertTrue((attempt/'payload'/'inventory.json').exists())
+        self.assertNotIn('uploaded', self.stages)
+        self.assertFalse((attempt/'complete.json').exists())
+
+    def test_native_restore_exit_allows_retry_but_does_not_establish_verification(self):
+        native = self.engine.run
+        reads = []
+        def fail_after_extract(argv, **options):
+            native(argv, **options)
+            if argv[3:4] == ['recovery.pxar']:
+                reads.append(argv)
+                raise subject.NativeCommandFailed('synthetic native exit')
+        self.engine.run = fail_after_extract
+        with self.assertRaises(subject.ReadbackUnverified):
+            self.execute()
+        self.assertEqual(len(reads), 2)
+        first = json.loads((self.fixture.root/('a'*32)/'readback-1.json').read_text())
+        self.assertEqual(first['restore_command'], 'failed')
+        self.assertEqual(first['restored']['status'], 'matched')
+
+    def test_unsafe_first_read_does_not_start_a_retry(self):
+        limits = self.value['job']['limits']
+        for mode in ('staged', 'failed-with-changed-staging', 'linked', 'capacity', 'disconnected'):
+            with self.subTest(mode=mode):
+                self.fixture.root = self.fixture.tmp/mode
+                self.fixture.root.mkdir(mode=0o700)
+                self.engine = fixture_worker.FakeEngine()
+                self.engine.deadline = time.monotonic()+60
+                native = self.engine.run
+                argv_seen = []
+                def alter(argv, **options):
+                    native(argv, **options)
+                    if argv[3:4] == ['recovery.pxar']:
+                        argv_seen.append(argv)
+                        scratch = Path(argv[4])
+                        if mode == 'linked':
+                            (scratch/'linked').symlink_to(self.fixture.root)
+                        else:
+                            folder = self.engine.upload if mode in ('staged', 'failed-with-changed-staging') else scratch
+                            (folder/'inventory.json').write_text('changed')
+                            if mode == 'failed-with-changed-staging':
+                                raise subject.NativeCommandFailed('synthetic native exit')
+                self.engine.run = alter
+                options = {'free': 0} if mode == 'capacity' else {'free': 9*1024*1024}
+                if mode == 'disconnected':
+                    # Pass an EOF pipe directly to the same verification helper.
+                    operation = self.fixture.root
+                    payload = operation/'payload'
+                    payload.mkdir()
+                    (payload/'inventory.json').write_text('original')
+                    self.engine.upload = payload
+                    argv = ['proxmox-backup-client', 'restore', 'snapshot', 'recovery.pxar', str(operation/'readback')]
+                    reader, writer = os.pipe()
+                    os.close(writer)
+                    with os.fdopen(reader, 'rb') as abort_stream:
+                        with self.assertRaisesRegex(ValueError, 'coordinator disconnected'):
+                            subject.verify_readback(operation, subject.manifest(payload, limits),
+                                limits, self.engine, argv, {}, retry=True, abort_stream=abort_stream)
+                else:
+                    disk = shutil.disk_usage
+                    with patch.object(shutil, 'disk_usage', side_effect=lambda path:
+                            SimpleNamespace(**options) if Path(path).name == 'a'*32 else disk(path)):
+                        with self.assertRaises(ValueError):
+                            self.execute()
+                    operation = self.fixture.root/('a'*32)
+                self.assertEqual(len(argv_seen), 1)
+                self.assertTrue((operation/'readback-1.json').exists())
+                self.assertFalse((operation/'readback-2.json').exists())
+
+    def test_serve_reports_settled_failure_without_an_uploaded_barrier(self):
+        begin = {'action': 'begin', 'generation': 'a'*32, 'backup_time': 1, 'group': self.group,
+                 'inventory_sha256': backup_group.inventory_digest(self.value),
+                 'lease_seconds': 30, 'controls': {}, 'file_pairs': {}}
+        error = subject.ReadbackUnverified(['a'*64, 'b'*64])
+        def fail(value, **options):
+            raise error
+        output = io.BytesIO()
+        with self.assertRaises(subject.ReadbackUnverified):
+            subject.serve(self.value, None, output, runner=fail, receive=lambda *args, **kwargs: begin)
+        self.assertEqual(output.getvalue(), b'')
+        error.settlement = {'readback_sha256': error.readback_receipts}
+        subject.serve(self.value, None, output, runner=fail, receive=lambda *args, **kwargs: begin)
+        self.assertEqual(json.loads(output.getvalue()), {
+            'generation': 'a'*32, 'member': self.member, 'stage': 'readback-failed',
+            'settlement': error.settlement})
 
     def test_only_cloudbeaver_may_pause_and_it_resumes_before_upload(self):
         app=self.value['applications']['app']; app.pop('live_capture'); app['adapter']='cloudbeaver'

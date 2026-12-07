@@ -195,6 +195,15 @@ directory once its commands have stopped. The worker keeps captured data,
 pending markers and per-attempt receipts. An unexpected staging tree stays in
 place for review. The rolling failure record reports the cleanup outcome.
 
+For a live readback failure, check the guest's private `readback-1.json` and,
+if present, `readback-2.json` in the failed generation. Compare the `staged` and
+`restored` results separately. A matching second read can finish the same
+generation while retaining the first failure receipt. If both reads fail and
+the controller records `quarantine.json` for that member, use the current
+group's `recovery-set.json` to see which guests continued and which dependents
+were skipped. The original hold and pending marker remain in place until a
+separately authorized recovery. See the [live readback and quarantine contract](../reference/live-backup.md#execution-recovery-and-failures).
+
 For server or storage loss, recover the existing datastore and access configuration before resuming writers. Private keys recover encryption, not missing data; offsite replication is what covers loss of all local backup media.
 
 

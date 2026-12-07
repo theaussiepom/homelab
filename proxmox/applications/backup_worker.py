@@ -27,6 +27,21 @@ from private_io import decode_json, encoded, digest, private_directory, private_
 CONFIG = Path('/etc/homelab-backup')
 
 
+class NativeCommandFailed(ValueError):
+    """A native child exited unsuccessfully, as opposed to an interrupted wait."""
+    backup_reason = 'A native backup command failed; preserve the protected generation'
+
+
+class ReadbackUnverified(ValueError):
+    """The immutable generation could not be verified by archive readback."""
+    backup_reason = 'Encrypted PBS archive readback does not match the complete immutable generation'
+
+    def __init__(self, receipts):
+        super().__init__(self.backup_reason)
+        self.readback_receipts = receipts
+        self.settlement = None
+
+
 class Engine:
     """Run bounded fixed commands with output private and no inherited credentials."""
     def __init__(self, log, limits, abort_stream=None):
@@ -77,7 +92,8 @@ class Engine:
                     except subprocess.TimeoutExpired:
                         os.killpg(child.pid, signal.SIGKILL); child.wait()
                     raise
-        require(code == 0, 'A native backup command failed; preserve the protected generation')
+        if code != 0:
+            raise NativeCommandFailed(NativeCommandFailed.backup_reason)
 
 
 def inventory(paths, exclusions, limits):
@@ -110,7 +126,7 @@ def inventory(paths, exclusions, limits):
     return {'files': count, 'bytes': total}
 
 
-def manifest(directory, limits):
+def manifest(directory, limits, *, allow_empty=False):
     """Digest a bounded completed generation; never follow links in an export."""
     result = {}; total = 0; entries = 0
     for path in directory.rglob('*'):
@@ -133,7 +149,7 @@ def manifest(directory, limits):
                 == (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns),
                 'A completed native artifact changed during verification')
         result[str(path.relative_to(directory))] = {'bytes': info.st_size, 'sha256': digest.hexdigest()}
-    require(result, 'A recovery generation cannot be empty')
+    require(result or allow_empty, 'A recovery generation cannot be empty')
     return result
 
 
@@ -148,13 +164,18 @@ def release_copy(directory, expected, limits):
     directory.rmdir(); sync(directory.parent)
 
 
+def remove_readback(operation):
+    """Release only the exact owned restore scratch, including a partial restore."""
+    readback = operation/'readback'
+    if readback.exists() or readback.is_symlink():
+        require(stat.S_ISDIR(readback.lstat().st_mode), 'Readback scratch must be a directory')
+        cleanup_files.remove(operation, cleanup_files.inventory(operation, 'readback'))
+
+
 def cleanup_failed_staging(operation):
     """Release one failed operation's restore scratch and any empty capture directory."""
-    readback = operation/'readback'
     try:
-        if readback.exists() or readback.is_symlink():
-            require(stat.S_ISDIR(readback.lstat().st_mode), 'Readback scratch must be a directory')
-            cleanup_files.remove(operation, cleanup_files.inventory(operation, 'readback'))
+        remove_readback(operation)
         payload = operation/'payload'
         if payload.is_dir() and not payload.is_symlink() and not any(payload.iterdir()):
             payload.rmdir()
@@ -162,6 +183,51 @@ def cleanup_failed_staging(operation):
     except (OSError, ValueError):
         return 'retained-for-review'
     return 'complete'
+
+
+def compare_manifest(directory, expected, limits):
+    """Describe differences using only relative paths, lengths and digests."""
+    try:
+        require(stat.S_ISDIR(directory.lstat().st_mode), 'Readback comparison needs a real directory')
+        actual = manifest(directory, limits, allow_empty=True)
+    except (OSError, ValueError) as error:
+        return {'status': 'unreadable', **failure(error, 'verify-readback')}
+    changes = {name: {'expected': expected.get(name), 'actual': actual.get(name)}
+               for name in expected.keys() | actual.keys() if expected.get(name) != actual.get(name)}
+    return {'status': 'different' if changes else 'matched', 'files': changes}
+
+
+def verify_readback(operation, expected, limits, engine, argv, environment, *, retry, abort_stream):
+    """Read the same snapshot at most twice, within the existing upload phase budget."""
+    receipts = []
+    while True:
+        attempt = len(receipts) + 1
+        command_error = None
+        try:
+            engine.run(argv, environment=environment)
+        except NativeCommandFailed as error:
+            command_error = error
+        staged = compare_manifest(operation/'payload', expected, limits)
+        restored = compare_manifest(operation/'readback', expected, limits)
+        record = {'attempt': attempt, 'snapshot': argv[2], 'manifest_sha256': digest(encoded(expected)),
+                  'restore_command': 'failed' if command_error else 'completed',
+                  'staged': staged, 'restored': restored}
+        raw = encoded(record)
+        write_new(operation/f'readback-{attempt}.json', raw)
+        receipts.append(digest(raw))
+        if not command_error and staged['status'] == restored['status'] == 'matched':
+            return attempt
+        if attempt == 2:
+            raise ReadbackUnverified(receipts)
+        if not retry or staged['status'] != 'matched' or (not command_error and restored['status'] == 'unreadable'):
+            if command_error:
+                raise command_error
+            raise ReadbackUnverified(receipts)
+        remove_readback(operation)
+        require(shutil.disk_usage(operation).free >= limits['max_bytes'],
+                'Reserve space for the one archive readback retry')
+        require(abort_stream is None or not select.select([abort_stream], [], [], 0)[0],
+                'The backup coordinator disconnected or violated its command barrier')
 
 
 def ready(rows, operation, engine):
@@ -400,11 +466,14 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
         wrapped = regular(envelope, private=True, limit=512)
         require(len(wrapped) == 512, 'The snapshot is missing its complete RSA-4096 recovery envelope')
         stage = 'restore-readback'
-        engine.run(['proxmox-backup-client', 'restore', 'host/'+backup_id+'/'+stamp,
-            'recovery.pxar', str(readback), '--keyfile', str(config/'pbs-key'), *common], environment=env)
-        stage = 'verify-readback'
-        require(manifest(readback, limits) == expected_files and manifest(payload, limits) == expected_files,
-                'Encrypted PBS archive readback does not match the complete immutable generation')
+        try:
+            attempts = verify_readback(operation, expected_files, limits, engine,
+                ['proxmox-backup-client', 'restore', 'host/'+backup_id+'/'+stamp, 'recovery.pxar',
+                 str(readback), '--keyfile', str(config/'pbs-key'), *common], env,
+                retry=live_files, abort_stream=abort_stream)
+        except ReadbackUnverified:
+            stage = 'verify-readback'
+            raise
         if barrier is not None:
             stage = 'wait-for-group'
             barrier('uploaded', {'data_manifest_sha256': data_sha})
@@ -412,7 +481,7 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
         release_copy(readback, expected_files, limits)
         release_copy(payload, expected_files, limits)
         receipt.update(status='uploaded', backup_time=backup_time, namespace=namespace, finished_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            archive_readback_verified=True, recovery_envelope_sha256=digest(wrapped),
+            archive_readback_verified=True, readback_attempts=attempts, recovery_envelope_sha256=digest(wrapped),
             recovery_public_fingerprint=value['job']['recovery_public_key']['fingerprint'],
             restore_verified=False, cross_guest_transaction=False,
             coordinated_window=barrier is not None and not live_files, data_manifest_sha256=data_sha)
@@ -432,9 +501,15 @@ def run(value, *, root=None, config=CONFIG, engine=None, generation=None, barrie
         if not paused and cleanup == 'complete':
             # This is cleanup evidence, never archive/restore success. Every
             # Engine child and capture context has already unwound here.
-            write_new(operation/'settled.json', encoded({'schema': 'homelab-backup-settled-v1',
+            settled = encoded({'schema': 'homelab-backup-settled-v1',
                 'generation': generation, 'services_resumed': True, 'staging_cleanup': 'complete',
-                'backup_success': False}))
+                'backup_success': False})
+            write_new(operation/'settled.json', settled)
+            if isinstance(error, ReadbackUnverified) and len(error.readback_receipts) == 2:
+                pending = regular(root/'PENDING', private=True)
+                require(pending == encoded({'generation': generation}), 'Preserve a foreign backup pending marker')
+                error.settlement = {'readback_sha256': error.readback_receipts,
+                                    'settled_sha256': digest(settled), 'pending_sha256': digest(pending)}
         raise
 
 
@@ -491,9 +566,15 @@ def serve(value, incoming, outgoing, *, runner=run, receive=None):
                 and command['generation'] == begin['generation'], 'Preserve the ordered backup barriers')
         if expected == 'pause': pause_deadline = time.monotonic()+value['job']['limits']['timeout_seconds']
         return command.get('views') if expected == 'capture' else command.get('group')
-    return runner(value, generation=begin['generation'], backup_time=begin['backup_time'], barrier=barrier,
-                  group_config=begin['group'], control_files=begin['controls'], abort_stream=incoming,
-                  **({'file_pairs':begin['file_pairs']} if 'file_pairs' in begin else {}))
+    try:
+        return runner(value, generation=begin['generation'], backup_time=begin['backup_time'], barrier=barrier,
+                      group_config=begin['group'], control_files=begin['controls'], abort_stream=incoming,
+                      **({'file_pairs':begin['file_pairs']} if 'file_pairs' in begin else {}))
+    except ReadbackUnverified as error:
+        if error.settlement is None:
+            raise
+        backup_group.send(outgoing, {'stage': 'readback-failed', 'generation': begin['generation'],
+                                    'member': member, 'settlement': error.settlement})
 
 
 def main():

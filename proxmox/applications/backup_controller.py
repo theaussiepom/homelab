@@ -55,13 +55,14 @@ def continuity(previous, current):
             'Retire or move protected members separately; do not silently omit them')
 
 
-def admit(name, row):
+def admit(name, row, *, settled_backup=None):
     """Read the real completed generation, including disabled or older-source guests."""
     root = Path(row['state_root']); work = root/str(row['vmid'])
     for directory in [root, work, *root.glob('database-network-cutover-*'),
             *root.glob('database-server-cutover-*'), *work.glob('database-*'), *work.glob('ordinary-*')]:
         if directory.is_dir():
-            private_directory(directory); no_markers(directory)
+            private_directory(directory)
+            no_markers(directory, settled_backup=settled_backup if directory == work else None)
     receipt_path = component_current.owner_path(work)
     receipt = read_json(receipt_path, private=True)
     source = Path(receipt['binding']['app_inputs_directory']).parent/'site.json'
@@ -164,7 +165,11 @@ class Exchange:
                                 if stage in ('captured', 'uploaded') else set())
                             if stage == 'captured' and self.cancel is not None:
                                 fields.add('file_pairs')
-                            require(set(value) == fields and value['stage'] == stage
+                            expected = stage
+                            if stage == 'uploaded' and self.cancel is not None and value.get('stage') == 'readback-failed':
+                                fields = {'stage', 'generation', 'member', 'settlement'}
+                                expected = 'readback-failed'
+                            require(set(value) == fields and value['stage'] == expected
                                     and value['generation'] == self.generation and value['member'] == name,
                                     'Preserve ordered, complete, correctly owned recovery barriers')
                             result[name] = value
@@ -228,7 +233,18 @@ def run(path, *, launch=subprocess.Popen, admission=admit, member=None):
             stream = opened.enter_context(private_writer(lock, append=True, create=False))
             fcntl.flock(stream, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
         shutdown_open()
-        admitted = {name: admission(name, row) for name, row in group['members'].items()}
+        root = Path(scopes[0][0]); private_directory(root)
+        attempts = root/'backup-groups'
+        quarantine = {}
+        if 'dependencies' in group and member is None:
+            import backup_live_controller
+            for name in group['members']:
+                held = backup_live_controller.quarantined(group, name, attempts)
+                if held is not None:
+                    quarantine[name] = held
+        admitted = {name: admission(name, row, settled_backup=quarantine[name][0])
+                    if name in quarantine else admission(name, row)
+                    for name, row in group['members'].items()}
         require(all(cfg['app']['backup']['job']['group']['name'] == group['name']
                 for cfg, _ in admitted.values()), 'Preserve the root recovery group identity')
         import backup_readiness
@@ -240,8 +256,7 @@ def run(path, *, launch=subprocess.Popen, admission=admit, member=None):
                     and all(row['type'] == 'mariadb' and 'live_schemas' in row for row in selected['databases'])),
                     'Member-only capture requires the live MariaDB producer without service pauses')
             backup_readiness.verify(value, admitted, member=member)
-        root = Path(scopes[0][0]); private_directory(root)
-        attempts = root/'backup-groups'; private_directory(attempts, create=not attempts.exists())
+        private_directory(attempts, create=not attempts.exists())
         operation = attempts/generation; private_directory(operation, create=True)
         write_new(operation/'started.json', encoded({'group': group, 'generation': generation,
             'backup_time': stamp, 'deployment_receipts': {name: proof for name, (_, proof) in admitted.items()}}))
@@ -260,7 +275,8 @@ def run(path, *, launch=subprocess.Popen, admission=admit, member=None):
                             for cfg, _ in admitted.values()), 'Deploy the complete live file-view policy')
                 stage = 'live-members'
                 backup_live_controller.run(group, admitted, generation, stamp, operation, holds,
-                                           deadline, lease, launch=launch)
+                                           deadline, lease, launch=launch, quarantine={
+                                               name: record for name, (_, record) in quarantine.items()})
                 return {'status': 'passed', 'generation': generation, 'restore_verified': False}
             for name, (cfg, _) in admitted.items():
                 log = opened.enter_context(private_writer(operation/(name+'.log'), exclusive=True))

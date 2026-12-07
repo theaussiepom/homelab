@@ -18,7 +18,7 @@ def decode(raw):
     return json.loads(raw, object_pairs_hook=unique)
 
 
-def no_markers(directory, *, own_ordinary=False, bootstrap=False):
+def no_markers(directory, *, own_ordinary=False, bootstrap=False, settled_backup=None):
     """Pending or hidden failure markers never become completion exceptions."""
     names = list(directory.iterdir())
     require(len(names) <= 4096, "Bound the custody marker inventory")
@@ -30,7 +30,9 @@ def no_markers(directory, *, own_ordinary=False, bootstrap=False):
         pending = "pending" in name.lower() and (
             "HOLD" in name or "VERIFYING" in name or name.startswith(("ordinary-complete.json", "request.json", "claim.json", "complete.json", "overlay.json"))
             or bootstrap and "CONFIGURING" in name)
-        require(not pending and (not marker or ordinary), "Preserve unresolved or pending custody")
+        backup = (settled_backup is not None and path.name == "BACKUP-HOLD.json"
+                  and read_existing(path) == settled_backup)
+        require(not pending and (not marker or ordinary or backup), "Preserve unresolved or pending custody")
 
 
 class Snapshot:
