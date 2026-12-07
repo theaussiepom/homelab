@@ -247,6 +247,25 @@ class AnsibleCallerTests(CallerCase):
         material.assert_called_once_with(app['settings']['web_theme'])
         self.assertEqual(values['component_bitwarden_artwork'],{'icon':'fixture'})
 
+    def test_branded_bitwarden_rollback_inventory_does_not_need_deploy_artwork(self):
+        import component_restore
+        vault, raw, environment = private_fixtures.vault()
+        cfg, app = self.case('bitwarden', vault, lifecycle='retained')
+        app['settings']['web_theme'] = {'palette': 'plum'}
+        app['software_selection']['images']['bitwarden'] = {'image': 'vendor/vault:latest'}
+        self.save()
+        payload = self.selected_payload({'bitwarden-environment.json': raw})
+        binding = {'app_inputs_directory': str(payload.directory.parent)}
+        owner = {'binding': binding, 'phase_inputs': {'selected': payload.check()}}
+        with patch('component_generation.sealed_inputs', return_value=(cfg, None)), \
+             patch('bitwarden_theme_assets.material', side_effect=FileNotFoundError) as load_artwork, \
+             patch.object(ansible.bitwarden_runtime, 'environment_bytes', return_value=environment):
+            selection = component_restore.descriptor(owner, cfg)
+        load_artwork.assert_not_called()
+        self.assertEqual(selection['expected']['/opt/homelab-app/'+app['project_file']],
+                         sha(self.directory/app['project_file']))
+        self.assertEqual(selection['images'][0]['image'], 'vendor/vault:latest')
+
     def test_discovery_preflight_precedes_trust_and_selected_execution_and_filters_scalar_slots(self):
         cfg,app=self.case('traefik');payload=self.selected_payload({'provider-record.json':b'owned provider record'})
         work=self.root/'work';work.mkdir(mode=0o700);operation=self.root/'operation';operation.mkdir(mode=0o700)

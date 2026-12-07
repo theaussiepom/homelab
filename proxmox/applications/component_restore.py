@@ -41,7 +41,9 @@ def descriptor(owner, cfg):
         payload = AppPayload.load(Path(owner['binding']['app_inputs_directory'])/proof['app'], proof)
         if phase in ('zabbix-agent', 'pbs-agent'):
             continue  # Agent settings are inspected separately, never restored here.
-        values = component_ansible.variables(cfg, phase, payload=payload, previously_owned=True)
+        # Rollback inventories use sealed controls. The artwork is staged only for the app phase.
+        values = component_ansible.variables(cfg, phase, payload=payload, previously_owned=True,
+                                             materialize_bitwarden_artwork=False)
         app = values['component_application']
         for row in values['component_runtime_files']:
             source(payload.directory/row['source'], row['destination'],
