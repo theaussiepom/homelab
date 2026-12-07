@@ -131,10 +131,13 @@ runs:
       GUEST: ${{ inputs.guest }}
       PHASE: ${{ inputs.phase }}
       DISABLED: ${{ inputs.disabled }}
-    run: "umask 077\n\"$HOMELAB_CONFIG_PYTHON\" framework-source/blueprints/compile.py\
+      VAULT_ASSET_TOKEN: ${{ github.token }}
+    run: "umask 077\nenv -u VAULT_ASSET_TOKEN \"$HOMELAB_CONFIG_PYTHON\" framework-source/blueprints/compile.py\
       \ --stack stack-source --site-root . \\\n  --guest \"$GUEST\" --disabled \"\
       $DISABLED\" --admit \\\n  --output \"$RUNNER_TEMP/guest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GUEST}-${PHASE}.json\"\
-      \n"
+      \n\"$HOMELAB_CONFIG_PYTHON\" framework-source/proxmox/applications/bitwarden_theme_assets.py\
+      \ \\\n  \"$RUNNER_TEMP/guest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GUEST}-${PHASE}.json\"\
+      \ \"$PHASE\"\n"
     shell: bash
   - name: Load credentials
     env:

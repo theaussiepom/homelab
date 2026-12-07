@@ -22,6 +22,7 @@ from test_component_workflow_generation import graph
 
 STUB = r'''import json, os, pathlib, sys
 stage = pathlib.Path(__file__).stem
+assert "VAULT_ASSET_TOKEN" not in os.environ
 phase, guest = os.environ['PHASE'], os.environ['GUEST']
 args = sys.argv[1:]
 packet = pathlib.Path(args[args.index('--output' if stage == 'compile' else '--packet') + 1])
@@ -82,7 +83,10 @@ class ComponentJobExecutionTests(unittest.TestCase):
         result = {key: value for key, value in os.environ.items()
                   if key not in self.known and not key.startswith(PREFIX)}
         for name, expression in fields.items():
-            if name == 'PBS_API_TOKEN':
+            if name == 'VAULT_ASSET_TOKEN':
+                self.assertEqual(expression, '${{ github.token }}')
+                result[name] = 'synthetic read token'
+            elif name == 'PBS_API_TOKEN':
                 self.assertEqual(expression, "${{ inputs.phase == 'pbs-agent' && inputs.PBS_API_TOKEN || '' }}")
                 result[name] = selected['PBS_API_TOKEN'] if selected['phase'] == 'pbs-agent' else ''
             else:
@@ -98,6 +102,8 @@ class ComponentJobExecutionTests(unittest.TestCase):
                          'proxmox/applications/guest_cleanup.py'):
             target = work / 'framework-source' / relative
             target.parent.mkdir(parents=True, exist_ok=True); target.write_text(STUB)
+        stage = work / 'framework-source/proxmox/applications/bitwarden_theme_assets.py'
+        stage.write_text("import json, os, sys\nassert os.environ['VAULT_ASSET_TOKEN'] == 'synthetic read token'\nassert json.load(open(sys.argv[1]))['phase'] == sys.argv[2]")
         runner = work / 'temp'; runner.mkdir(mode=0o700)
         trace = work / 'trace.jsonl'; bootstrap = work / 'bootstrap'; bootstrap.mkdir()
         if fail == 'guard': (bootstrap / guard).touch()

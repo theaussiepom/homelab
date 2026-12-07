@@ -36,7 +36,7 @@ def _jdbc(value):
 def validate(adapter, properties, *, partial=False):
     require(isinstance(adapter, str) and adapter in ADAPTERS and type(partial) is bool,
             'component.properties')
-    optional = {'cloudbeaver': ('mariadb_jdbc',), 'bitwarden': ('domain_source',),
+    optional = {'cloudbeaver': ('mariadb_jdbc',), 'bitwarden': ('domain_source', 'web_theme'),
                 'pegaprox': ('trust_proxmox_ca',)}.get(adapter, ())
     fields = FIELDS[adapter]
     closed(properties, () if partial else fields, (*fields, *optional) if partial else optional)
@@ -66,6 +66,17 @@ def validate(adapter, properties, *, partial=False):
         if 'mariadb_jdbc' in properties:
             _jdbc(properties['mariadb_jdbc'])
     elif adapter == 'bitwarden':
+        if 'web_theme' in properties:
+            import bitwarden_web_theme
+            theme = closed(properties['web_theme'], ('name', 'short_name', 'palette', 'icon', 'banner'))
+            require(all(isinstance(theme[k], str) and re.fullmatch(bitwarden_web_theme.NAME, theme[k])
+                        for k in ('name', 'short_name'))
+                    and theme['palette'] == 'plum', 'component.properties')
+            for role in ('icon', 'banner'):
+                asset = closed(theme[role], ('asset_id', 'sha256'))
+                require(type(asset['asset_id']) is int and 0 < asset['asset_id'] < 2**63
+                        and isinstance(asset['sha256'], str)
+                        and re.fullmatch('[0-9a-f]{64}', asset['sha256']), 'component.properties')
         if 'domain_source' in properties:
             require(properties['domain_source'] == 'origin', 'component.properties')
         if 'issuer' in properties:
@@ -167,7 +178,10 @@ def _bitwarden(resolver, app, value):
         'bind_address': resolver.role_address(app, 'web_interface'),
         'database_server': database['target']['address'], 'database_provider': 'mysql',
         'database_name': value['database_name'], 'data_uid': value['data_uid'], 'data_gid': value['data_gid']}
-    return {'runtime': runtime, 'settings': settings}
+    result = {'runtime': runtime, 'settings': settings}
+    if 'web_theme' in value:
+        result['web_theme'] = copy.deepcopy(value['web_theme'])
+    return result
 
 
 def _pegaprox(resolver, app, value):

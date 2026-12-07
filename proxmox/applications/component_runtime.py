@@ -703,6 +703,9 @@ def _bitwarden(app, guest):
     service = _service(app, 'bitwarden', guest)
     bitwarden.service_configuration(service, environment=environment, ports=ports,
         data_sources={key: row['source'] for key, row in app['storage_paths'].items()})
+    if 'web_theme' in app['settings']:
+        import bitwarden_web_theme
+        service['volumes'].extend(bitwarden_web_theme.mounts(image, app['settings']['web_theme']))
     return {'bitwarden': service}
 
 

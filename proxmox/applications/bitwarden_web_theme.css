@@ -1,0 +1,97 @@
+/* Plum colors follow the active Bitwarden light or dark theme. */
+:root.theme_light, :root.theme_dark {
+  --color-brand-050: #fcf3f7;
+  --color-brand-100: #f7e4ed;
+  --color-brand-200: #f0cadc;
+  --color-brand-300: #e7a5c4;
+  --color-brand-400: #da83ac;
+  --color-brand-500: #c55f91;
+  --color-brand-600: #a54071;
+  --color-brand-700: #832752;
+  --color-brand-800: #681d40;
+  --color-brand-900: #511630;
+  --color-brand-950: #351022;
+  --color-brand-700-rgb: 131, 39, 82;
+  --color-brand-800-rgb: 104, 29, 64;
+  --color-brand-950-rgb: 53, 16, 34;
+}
+:root.theme_light {
+  color-scheme: light;
+  --color-primary-100: 247 228 237;
+  --color-primary-300: 231 165 196;
+  --color-primary-600: 131 39 82;
+  --color-primary-700: 104 29 64;
+  --color-background: 255 248 240;
+  --color-background-alt: 250 239 229;
+  --color-background-alt2: 131 39 82;
+  --color-background-alt3: 104 29 64;
+  --color-background-alt4: 53 16 34;
+  --color-bg-primary: #fff8f0;
+  --color-bg-secondary: #faf0e8;
+  --color-bg-tertiary: #faefe9;
+  --color-bg-quaternary: #f1e2d9;
+  --color-fg-heading: #3d2630;
+  --color-text-main: 61 38 48;
+}
+:root.theme_dark {
+  color-scheme: dark;
+  --color-primary-100: 81 22 48;
+  --color-primary-300: 104 29 64;
+  --color-primary-600: 231 165 196;
+  --color-primary-700: 240 202 220;
+  --color-background: 43 32 39;
+  --color-background-alt: 54 40 49;
+  --color-background-alt2: 81 22 48;
+  --color-background-alt3: 68 22 44;
+  --color-background-alt4: 53 16 34;
+  --color-bg-primary: #2b2027;
+  --color-bg-secondary: #362831;
+  --color-bg-tertiary: #3b2d36;
+  --color-bg-quaternary: #4a3944;
+}
+
+/* Keep the vendor's links, accessible labels and keyboard focus targets. */
+bit-landing-header a bit-svg,
+bit-nav-logo a :is(bit-svg, bit-icon) {
+  display: inline-flex;
+  align-items: center;
+  gap: .55rem;
+}
+bit-landing-header a bit-svg::before,
+bit-nav-logo a :is(bit-svg, bit-icon)::before {
+  content: "";
+  flex: none;
+  width: 2rem;
+  height: 2rem;
+  background: url("icon.png") center / contain no-repeat;
+}
+bit-landing-header a bit-svg::after {
+  content: var(--vault-name);
+  font: 600 1.1rem/1.2 Georgia, serif;
+  white-space: nowrap;
+  color: rgb(var(--color-text-main));
+}
+bit-landing-header a bit-svg svg,
+bit-nav-logo a :is(bit-svg, bit-icon) svg { display: none; }
+
+:root img.new-logo-themed {
+  content: url("icon.png");
+  width: 2rem !important;
+}
+
+/* The banner replaces the shield in the login and unlock hero only. */
+auth-anon-layout:has([data-testid="login-email-input"], bit-lock, [data-testid="login-master-password-input"]) bit-landing-hero {
+  display: block;
+}
+auth-anon-layout:has([data-testid="login-email-input"], bit-lock, [data-testid="login-master-password-input"]) bit-landing-hero::before {
+  content: "";
+  display: block;
+  width: min(38rem, 90vw);
+  aspect-ratio: 3;
+  margin: 0 50% 1rem;
+  transform: translateX(-50%);
+  border-radius: 1rem;
+  background: url("banner.webp") center / cover no-repeat;
+}
+auth-anon-layout:has([data-testid="login-email-input"], bit-lock, [data-testid="login-master-password-input"]) bit-landing-hero .tw-size-20,
+bit-landing-layout > div > div:has(> bit-svg) { display: none !important; }

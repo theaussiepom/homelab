@@ -234,6 +234,19 @@ class AnsibleCallerTests(CallerCase):
              self.assertRaisesRegex(ValueError,'owned parser refused'):
             ansible.variables(cfg,'selected',payload=proof)
 
+    def test_selected_web_theme_material_is_scoped_to_bitwarden(self):
+        vault,raw,environment=private_fixtures.vault()
+        cfg,app=self.case('bitwarden',vault,lifecycle='retained')
+        app['settings']['web_theme']={'palette':'plum'}
+        app['software_selection']['images']['bitwarden']={'image':'vendor/vault:latest'}
+        self.save()
+        proof=self.selected_payload({'bitwarden-environment.json':raw})
+        with patch('bitwarden_theme_assets.material',return_value={'icon':'fixture'}) as material, \
+             patch.object(ansible.bitwarden_runtime,'environment_bytes',return_value=environment):
+            values=ansible.variables(cfg,'selected',payload=proof)
+        material.assert_called_once_with(app['settings']['web_theme'])
+        self.assertEqual(values['component_bitwarden_artwork'],{'icon':'fixture'})
+
     def test_discovery_preflight_precedes_trust_and_selected_execution_and_filters_scalar_slots(self):
         cfg,app=self.case('traefik');payload=self.selected_payload({'provider-record.json':b'owned provider record'})
         work=self.root/'work';work.mkdir(mode=0o700);operation=self.root/'operation';operation.mkdir(mode=0o700)

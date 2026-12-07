@@ -12,3 +12,23 @@
   vars:
     bitwarden_settings: "{{ component_bitwarden.settings }}"
     bitwarden_environment: "{{ component_bitwarden.environment }}"
+
+- name: Prepare the selected static web theme from the official vault image
+  when: component_application.settings.web_theme is defined
+  block:
+    - name: Install the image-specific theme renderer and stylesheet
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../bitwarden_web_theme.{{ item }}"
+        dest: "/opt/homelab-app/bitwarden_web_theme.{{ item }}"
+        owner: root
+        group: root
+        mode: '0644'
+      loop: [py, css]
+
+    - name: Stage the branded files before Compose starts the vault
+      ansible.builtin.command:
+        argv: [python3, /opt/homelab-app/bitwarden_web_theme.py]
+        stdin: "{{ {'image': component_bitwarden.image, 'theme': component_application.settings.web_theme, 'assets': component_bitwarden_artwork} | to_json }}"
+      register: component_web_theme
+      changed_when: (component_web_theme.stdout | from_json).changed
+      when: not ansible_check_mode
