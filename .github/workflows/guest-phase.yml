@@ -158,11 +158,14 @@ jobs:
           GUEST: ${{ inputs.guest }}
           PHASE: ${{ inputs.phase }}
           DISABLED: ${{ inputs.disabled }}
+          VAULT_ASSET_TOKEN: ${{ github.token }}
         run: |
           umask 077
-          "$HOMELAB_CONFIG_PYTHON" framework-source/blueprints/compile.py --stack stack-source --site-root . \
+          env -u VAULT_ASSET_TOKEN "$HOMELAB_CONFIG_PYTHON" framework-source/blueprints/compile.py --stack stack-source --site-root . \
             --guest "$GUEST" --disabled "$DISABLED" --admit \
             --output "$RUNNER_TEMP/guest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GUEST}-${PHASE}.json"
+          "$HOMELAB_CONFIG_PYTHON" framework-source/proxmox/applications/bitwarden_theme_assets.py \
+            "$RUNNER_TEMP/guest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GUEST}-${PHASE}.json" "$PHASE"
       - name: Bind existing credentials
         env:
           GUEST: ${{ inputs.guest }}

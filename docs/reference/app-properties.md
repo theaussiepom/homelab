@@ -123,6 +123,22 @@ alternate sign-in separately, then re-enrol WebAuthn credentials for the new
 hostname. Return the public exposure to the previous hostname through CD if the
 cutover needs to be reversed.
 
+### Web vault branding
+
+On a retained Bitwarden app, optional `properties.web_theme` takes a `name` and `short_name`
+(1–48 English letters, digits, spaces or hyphens, beginning with a letter or
+digit), `palette: plum`, `icon` and `banner`. Each image record takes a
+positive integer GitHub release `asset_id` in the calling site repository and the lowercase SHA-256 of those
+bytes in `sha256`. Supply a PNG icon and a wide WebP banner, each up to
+512 KiB. The site records both digests. The application phase verifies the downloaded bytes before rendering. The short name supplies the browser tab and English sign-in text.
+
+Deployment derives the index and English labels from the selected official
+image and mounts the generated files read-only. The stylesheet applies across
+the web vault. Login and unlock screens display the banner. An incompatible
+vendor shell stops theme preparation before application startup. Remove the
+property and redeploy to restore the vendor assets. Fresh commissioning has
+the same retained-vault prerequisite as the base profile.
+
 ## PegaProx and WiNet
 
 PegaProx requires `trusted_proxy: {app: id, interface: role}`. That reference must select a Traefik role with a physical private IPv4 address different from the PegaProx web address. Unspecified, loopback, link-local and multicast addresses are rejected. The database_key file must still be selected. The Pega backend web listener also requires a private management address.

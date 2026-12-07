@@ -78,6 +78,20 @@ class NormalBitwardenCompilerTests(unittest.TestCase):
   for invalid in (None, True, 'arbitrary-host'):
    with self.subTest(value=invalid),self.assertRaisesRegex(ValueError,'component.properties'):
     self.packet(lambda site:site['apps']['vault']['properties'].update(domain_source=invalid))
+ def test_web_theme_selects_only_pinned_private_release_assets(self):
+  theme = {'name':'Example Vault', 'short_name':'Vault', 'palette':'plum',
+           'icon':{'asset_id':3,'sha256':'a'*64}, 'banner':{'asset_id':4,'sha256':'b'*64}}
+  def select(site):
+   site['apps']['vault']['properties']['web_theme'] = theme
+  _,packet,app=self.packet(select)
+  self.assertEqual(app['settings']['web_theme'],theme)
+  service=json.loads(packet['files'][app['project_file']])['services']['owned-vault']
+  self.assertTrue(all(row['read_only'] for row in service['volumes'][2:]))
+  for key,bad in [('name',None),('short_name','bad/name'),('palette','unknown'),
+                  ('icon',{'asset_id':True,'sha256':'a'*64}),('banner',{'asset_id':1,'sha256':'bad'})]:
+   with self.subTest(key=key),self.assertRaises(ValueError):
+    self.packet(lambda site:site['apps']['vault']['properties'].update(web_theme=theme|{key:bad}))
+
  def test_retired_properties_missing_file_role_bad_owner_and_fresh_commissioning_refuse_real_compiler(self):
   changes=[lambda s:s['apps']['vault']['properties'].update(image_id='sha256:'+'a'*64),lambda s:s['apps']['vault']['properties'].update(runtime_env_sha256='a'*64),
    lambda s:s['apps']['vault']['properties'].update(data_uid=True),lambda s:s['apps']['vault']['properties'].update(database_name='invalid;name'),

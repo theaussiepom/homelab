@@ -94,7 +94,7 @@ def phase_recipe(*, check_actions=True):
         {"name", "if", "continue-on-error", "env", "run"},
     ]
     step_env = {
-        7: {"GUEST", "PHASE", "DISABLED"},
+        7: {"GUEST", "PHASE", "DISABLED", "VAULT_ASSET_TOKEN"},
         8: {"GUEST", "PHASE", "PROXMOX_NFS_SSH_KEY", *COMMON_SECRETS},
         9: {"GUEST", "PHASE", "PBS_API_TOKEN", *(PREFIX + slot.upper() for slot in SCALAR_SLOTS)},
         10: {"GUEST", "PHASE", "OUTCOME"},
@@ -132,6 +132,10 @@ def phase_recipe(*, check_actions=True):
             pending.extend(value)
         elif isinstance(value, str):
             texts.append(value)
+    compiler.require(job['steps'][7]['env']['VAULT_ASSET_TOKEN'] == '${{ github.token }}'
+                     and texts.count('${{ github.token }}') == 1,
+                     'Scope the release read token to input preparation')
+    texts.remove('${{ github.token }}')
     expressions = "\n".join(texts)
     references = re.findall(r"\b(?:inputs|secrets|github|steps|needs|matrix|strategy|env|vars|runner|job)(?:\.[A-Za-z0-9_]+)*\b", expressions)
     compiler.require(set(references) <= allowed and not re.search(r"\b(?:inputs|secrets|github|steps)(?:\.[A-Za-z0-9_]+)*\s*\[", expressions),

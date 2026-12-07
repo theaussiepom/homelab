@@ -117,14 +117,25 @@ class BitwardenStartPolicyTests(unittest.TestCase):
         self.assertTrue(self.evaluate(self.ready_include, self.ready_include.when[0], {'component_bitwarden': {}}))
         self.assertFalse(self.evaluate(self.ready_include, self.ready_include.when[0], {}))
         rows=list(tasks([self.ready]))
-        self.assertEqual([t.action for t in rows],['ansible.builtin.copy','ansible.builtin.include_tasks'])
+        self.assertEqual([t.action for t in rows], ['ansible.builtin.copy', 'ansible.builtin.include_tasks',
+                                                    'ansible.builtin.copy', 'ansible.builtin.command'])
         check=self.one(rows,'Verify the retained vault database before startup')
         self.assertEqual(check.args['_raw_params'],'bitwarden-database.yml')
         settings={'schema':'homelab-bitwarden-runtime-v2'};environment={'only':'synthetic'}
         values={'component_bitwarden':{'settings':settings,'environment':environment}}
         self.assertEqual(self.template(check,values).template(check.vars['bitwarden_settings']),settings)
         self.assertEqual(self.template(check,values).template(check.vars['bitwarden_environment']),environment)
-        self.assertTrue(all('image'not in str(t.args)for t in rows))
+        self.assertTrue(all('image' not in str(task.args) for task in rows[:2]))
+        install, stage = rows[2:]
+        selected = 'component_application.settings.web_theme is defined'
+        for task in (install, stage):
+            self.assertIn(selected, task.when)
+            self.assertFalse(self.evaluate(task, selected, {'component_application': {'settings': {}}}))
+            self.assertTrue(self.evaluate(task, selected, {'component_application': {'settings': {'web_theme': {}}}}))
+        self.assertEqual(install.loop, ['py', 'css'])
+        self.assertEqual(stage.args['argv'], ['python3', '/opt/homelab-app/bitwarden_web_theme.py'])
+        self.assertIn('not ansible_check_mode', stage.when)
+        self.assertNotIn('environment', stage.args['stdin'])
 
     def test_other_adapters_and_owned_service_recreation_argv_remain_exact(self):
         for adapter, overlay, flags in itertools.product(sorted(component_runtime.HANDLERS), (False, True),

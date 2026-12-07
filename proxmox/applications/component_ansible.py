@@ -190,6 +190,9 @@ def variables(cfg, phase, *, payload=None, previously_owned=False, initialize_ru
                 '--compose', '/opt/homelab-app/'+selected['project_file'],
                 '--service', selected['identity']['services']['pegaprox']]}
     if selected['adapter']=='bitwarden':
+        if 'web_theme' in selected['settings']:
+            import bitwarden_theme_assets
+            result['component_bitwarden_artwork'] = bitwarden_theme_assets.material(selected['settings']['web_theme'])
         environment=bitwarden_runtime.environment_bytes(regular(payload.directory/'bitwarden-environment.json',private=True),
             selected['settings']['runtime'],selected['settings']['settings'])
         result['component_bitwarden']={'settings':selected['settings']['settings'],'environment':environment,
