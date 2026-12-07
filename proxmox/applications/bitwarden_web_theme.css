@@ -65,6 +65,11 @@ bit-nav-logo a :is(bit-svg, bit-icon)::before {
   height: 2rem;
   background: url("icon.png") center / contain no-repeat;
 }
+bit-landing-header a,
+bit-landing-header a bit-svg {
+  width: max-content !important;
+  justify-content: flex-start;
+}
 bit-landing-header a bit-svg::after {
   content: var(--vault-name);
   font: 600 1.1rem/1.2 Georgia, serif;
