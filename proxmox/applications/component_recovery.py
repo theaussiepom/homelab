@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import component_current as current
 import component_generation as generation
 import component_restore
+import component_target as target
 from private_io import (digest, encoded, private_directory, read_json, regular,
                         require, sha, sync, write_new, replace_receipt)
 
@@ -67,7 +68,7 @@ def attempt_directory(parent, label):
 def locked(cfg):
     from deployment_state import custody_paths, custody_markers, bootstrap_closed
     bootstrap_closed()
-    root = Path(cfg['paths']['state_root']); work = root/str(cfg['guest']['vmid'])
+    root = Path(cfg['paths']['state_root']); work = root/str(target.key(cfg))
     private_directory(root); private_directory(work)
     with ExitStack() as opened:
         for path, shared in custody_paths(root, work):
@@ -79,9 +80,23 @@ def locked(cfg):
 
 
 def credentials(cfg):
-    names = ('api_token', 'private_key', 'known_hosts', 'ca_file')
+    names = credential_names(cfg)
     return {cfg['paths'][key]: digest(regular(Path(cfg['paths'][key]),
                 private=key in ('api_token', 'private_key'))) for key in names}
+
+
+def credential_names(cfg):
+    return ('private_key', 'known_hosts', 'bootstrap_receipt') if target.physical(cfg) else ('api_token', 'private_key', 'known_hosts', 'ca_file')
+
+
+def persistent_owner(old, cfg):
+    if target.physical(old) or target.physical(cfg):
+        # Network/hardware changes are not application rollback. Preserve the
+        # hold for an explicit repair instead of undoing management networking.
+        return target.physical(old) and target.physical(cfg) and old['host'] == cfg['host']
+    return (all(old['guest'].get(key) == cfg['guest'].get(key)
+                for key in ('vmid', 'hostname', 'volumes', 'recording_mount', 'serial_device'))
+            and old['site']['node'] == cfg['site']['node'])
 
 
 def monitoring_ownership(cfg):
@@ -118,7 +133,7 @@ def begin(attempt):
                 'owner': current.reference(Path(previous[0]['operation'])/(
                     'owner.json' if previous[0]['schema'] == current.OWNER else 'complete.json')) if previous else None,
                 'current': selected[0] if selected else None,
-                'state_sha256': sha(attempt.work/'terraform.tfstate') if previous else None,
+                'state_sha256': sha(target.state_path(attempt.work,target.member(attempt.cfg))) if previous else None,
                 'state_identity': attempt.custody_identity,
                 'credentials': credentials(attempt.cfg),
                 'dependencies': json.loads(os.environ.get('HOMELAB_CD_DEPENDENCIES', '{}'))}
@@ -126,7 +141,7 @@ def begin(attempt):
     if previous:
         owner, cfg, _ = previous
         require(all(cfg['paths'][key] == attempt.cfg['paths'][key]
-                    for key in ('api_token', 'private_key', 'known_hosts', 'ca_file')),
+                    for key in credential_names(attempt.cfg)),
                 'Rollback preserves existing credential and trust paths')
         selection = component_restore.descriptor(owner, cfg)
         captured = component_restore.execute(cfg, attempt.operation, selection, mode='capture')
@@ -142,7 +157,7 @@ def baseline(operation, cfg):
     generation.shape(value, {'schema', 'marker', 'owner', 'current', 'state_sha256', 'state_identity',
                              'credentials', 'dependencies'})
     require(value['schema'] == SCHEMA and value['marker']['operation'] == str(operation)
-            and value['marker']['binding']['vmid'] == cfg['guest']['vmid']
+            and target.identifier(value['marker']['binding']) == target.identifier(target.binding(cfg))
             and isinstance(value['dependencies'], dict), 'Bind this exact failed guest operation')
     workflow = value['marker'].get('workflow')
     require(isinstance(workflow, list) and len(workflow) == 2
@@ -190,7 +205,7 @@ def close_published(cfg):
             require(marker == expected, 'Published acceptance does not own this hold')
         else:
             return False
-        actual = generation.backend(work, {'vmid': cfg['guest']['vmid'], 'node': cfg['site']['node']})
+        actual = generation.backend(work, target.member(cfg))
         require(actual == (state['state_sha256'], state['state_identity']),
                 'Published state changed before completing hold release')
         if state['kind'] == 'ordinary':
@@ -278,7 +293,7 @@ def accept(cfg, operation):
     require(generation.component_success(candidate, operation)
             and candidate['binding'] == value['marker']['binding']
             and candidate['workflow'] == value['marker']['workflow'], 'Require genuine complete guest phases')
-    state_hash, identity = generation.backend(work, {'vmid': cfg['guest']['vmid'], 'node': cfg['site']['node']})
+    state_hash, identity = generation.backend(work, target.member(cfg))
     require(candidate['state_sha256'] == state_hash and candidate['state_identity'] == identity,
             'Candidate backend changed before final acceptance')
     require(regular(work/'ORDINARY-HOLD.json', private=True) == encoded(value['marker']),
@@ -288,7 +303,7 @@ def accept(cfg, operation):
              reason='Ordinary deployment and final acceptance passed')
     replace_receipt(work/'ordinary-complete.json', candidate)
     release(work, value['marker'])
-    return {'status': 'accepted', 'vmid': cfg['guest']['vmid']}
+    return {'status': 'accepted', **target.binding(cfg)}
 
 
 def restore(cfg, operation, *, finalize=True):
@@ -300,17 +315,15 @@ def restore(cfg, operation, *, finalize=True):
             'Rollback requires this exact unresolved deployment hold')
     published = current.read(work)
     if published and operation.name in published[0]['resolved']:
-        state_hash, identity = generation.backend(work, {'vmid': cfg['guest']['vmid'], 'node': cfg['site']['node']})
+        state_hash, identity = generation.backend(work, target.member(cfg))
         require((state_hash, identity) == (published[0]['state_sha256'], published[0]['state_identity']),
                 'Published recovered state changed before hold release')
         release(work, value['marker'])
-        return {'status': 'failed_rolled_back', 'vmid': cfg['guest']['vmid']}
+        return {'status': 'failed_rolled_back', **target.binding(cfg)}
     selected_path, selected, old = owner(value, work)
     require(selected['workflow'] == value['marker']['workflow'],
             'Rollback cannot transfer ownership between deployment workflows')
-    require(all(old['guest'].get(key) == cfg['guest'].get(key)
-                for key in ('vmid', 'hostname', 'volumes', 'recording_mount', 'serial_device'))
-            and old['site']['node'] == cfg['site']['node'],
+    require(persistent_owner(old, cfg),
             'Rollback preserves guest storage, hardware and application ownership')
     require(old['app'].get('backup') == cfg['app'].get('backup')
             and monitoring_ownership(old) == monitoring_ownership(cfg),
@@ -322,9 +335,9 @@ def restore(cfg, operation, *, finalize=True):
     once(recovery/'started.json', {'schema': RESULT, 'operation': str(operation),
                                   'baseline_sha256': sha(operation/'rollback-baseline.json')})
     if not current.exists(operation/'infrastructure-invocation.json'):
-        require(sha(work/'terraform.tfstate') == value['state_sha256'],
+        require(sha(target.state_path(work, target.member(cfg))) == value['state_sha256'],
                 'A pre-mutation failure changed its backend')
-        return finish_restore(cfg, operation) if finalize else {'status': 'rollback_prepared', 'vmid': old['guest']['vmid']}
+        return finish_restore(cfg, operation) if finalize else {'status': 'rollback_prepared', **target.binding(old)}
     ready = read_json(operation/'rollback-ready.json', private=True)
     require(ready == {'baseline_sha256': sha(operation/'rollback-baseline.json'),
                       'controls_sha256': sha(operation/'controls-before.json')},
@@ -335,17 +348,21 @@ def restore(cfg, operation, *, finalize=True):
     selection = component_restore.descriptor(selected, old)
     captured = read_json(operation/'controls-before.json', private=True)
     component_restore.verify_inventory(selection, captured)
-    state_hash, identity = generation.backend(work, {'vmid': old['guest']['vmid'], 'node': old['site']['node']})
+    state_hash, identity = generation.backend(work, target.member(old))
     original_identity = value['state_identity']
     require(identity == original_identity, 'Recovery cannot adopt changed backend resources')
     if not current.exists(recovery/'infrastructure-restored.json'):
         reverse_settled(recovery, 'infrastructure')
         infra = attempt_directory(recovery, 'infrastructure')
-        result = proxmox_guest.infrastructure(old, Path(old['deployment']['input_directory'])/'site.json',
-            work, infra, selected['binding'], state_identity=identity,
-            previous_configuration=cfg, recovery=True)
+        if target.physical(old):
+            import physical_host
+            result = physical_host.infrastructure(old, work)
+        else:
+            result = proxmox_guest.infrastructure(old, Path(old['deployment']['input_directory'])/'site.json',
+                work, infra, selected['binding'], state_identity=identity,
+                previous_configuration=cfg, recovery=True)
         once(recovery/'infrastructure-restored.json', result)
-    require(read_json(recovery/'infrastructure-restored.json', private=True)['state_sha256'] == sha(work/'terraform.tfstate'),
+    require(read_json(recovery/'infrastructure-restored.json', private=True)['state_sha256'] == sha(target.state_path(work, target.member(cfg))),
             'The restored infrastructure checkpoint changed before configuration recovery')
     if not current.exists(recovery/'controls-restored.json'):
         reverse_settled(recovery, 'controls-restore')
@@ -370,7 +387,7 @@ def restore(cfg, operation, *, finalize=True):
         result = component_restore.execute(old, recovery, selection, mode='restore',
                                            captured=captured, allowed=allowed)
         once(recovery/'controls-restored.json', result)
-    return finish_restore(cfg, operation) if finalize else {'status': 'rollback_prepared', 'vmid': old['guest']['vmid']}
+    return finish_restore(cfg, operation) if finalize else {'status': 'rollback_prepared', **target.binding(old)}
 
 
 def verify_restore(cfg, operation):
@@ -380,9 +397,9 @@ def verify_restore(cfg, operation):
     recovery = work/operation.name.replace('ordinary-', 'recovery-', 1)
     unchanged = not current.exists(operation/'infrastructure-invocation.json')
     if unchanged:
-        require(sha(work/'terraform.tfstate') == value['state_sha256'], 'Unchanged baseline moved')
+        require(sha(target.state_path(work, target.member(cfg))) == value['state_sha256'], 'Unchanged baseline moved')
     else:
-        require(read_json(recovery/'infrastructure-restored.json', private=True)['state_sha256'] == sha(work/'terraform.tfstate'),
+        require(read_json(recovery/'infrastructure-restored.json', private=True)['state_sha256'] == sha(target.state_path(work, target.member(cfg))),
                 'The restored infrastructure checkpoint changed before verification')
         selection = component_restore.descriptor(selected, old)
         captured = read_json(operation/'controls-before.json', private=True)
@@ -393,7 +410,7 @@ def verify_restore(cfg, operation):
             routes = attempt_directory(recovery, 'routes')
             component_routed.run(old, Path(old['deployment']['input_directory'])/'site.json',
                                  work, routes, selected['binding'], historical=True)
-    state_hash, identity = generation.backend(work, {'vmid': old['guest']['vmid'], 'node': old['site']['node']})
+    state_hash, identity = generation.backend(work, target.member(old))
     proof = {'state_sha256': state_hash, 'state_identity': identity, 'unchanged': unchanged}
     once(recovery/'native-verified.json', proof)
     return proof
@@ -407,7 +424,7 @@ def finish_restore(cfg, operation, proof=None):
     proof = verify_restore(cfg, operation) if proof is None else proof
     require(read_json(recovery/'native-verified.json', private=True) == proof,
             'Publish only the completed recovery verification')
-    state_hash, identity = generation.backend(work, {'vmid': old['guest']['vmid'], 'node': old['site']['node']})
+    state_hash, identity = generation.backend(work, target.member(old))
     require((state_hash, identity) == (proof['state_sha256'], proof['state_identity']),
             'Recovered state changed before publication')
     verified(work, recovery, 'rollback', selected_path, state_hash, identity,
@@ -415,7 +432,7 @@ def finish_restore(cfg, operation, proof=None):
     release(work, value['marker'])
     status = 'failed_no_change' if proof['unchanged'] else 'failed_rolled_back'
     once(recovery/'result.json', {'schema': RESULT, 'status': status, 'failed_operation': str(operation)})
-    return {'status': status, 'vmid': old['guest']['vmid']}
+    return {'status': status, **target.binding(old)}
 
 
 
@@ -427,22 +444,20 @@ def reconcile(cfg, operation, selected_path, selected, *, reason, actor_context,
     require(isinstance(reason, str) and 0 < len(reason.strip().encode()) <= 1024
             and actor_context == 'protected-main-reconciliation', 'Require an identified engineering reconciliation')
     hold = read_json(work/'ORDINARY-HOLD.json', private=True)
-    require(hold['operation'] == str(operation) and hold['binding']['vmid'] == cfg['guest']['vmid'],
+    require(hold['operation'] == str(operation) and target.identifier(hold['binding']) == target.identifier(target.binding(cfg)),
             'Reconcile exactly the selected guest ordinary hold')
-    prior = generation.previous(SimpleNamespace(cfg=cfg, work=work, vmid=cfg['guest']['vmid'],
+    prior = generation.previous(SimpleNamespace(cfg=cfg, work=work,
                                                receipt=current.owner_path(work)))
     require(prior is not None, 'Reconciliation requires genuine immutable prior ownership')
     original, original_cfg, _ = prior
     require(hold['workflow'] == original['workflow']
             and original['workflow'][0] == os.environ.get('GITHUB_REPOSITORY'),
             'Reconciliation cannot transfer a foreign workflow hold or owner')
-    require(all(original_cfg['guest'].get(key) == cfg['guest'].get(key)
-                for key in ('vmid', 'hostname', 'volumes', 'recording_mount', 'serial_device'))
-            and all(original_cfg['site'][key] == cfg['site'][key] for key in ('node', 'api_endpoint'))
+    require(persistent_owner(original_cfg, cfg) and target.same_owner(original_cfg, cfg)
             and all(original_cfg['paths'][key] == cfg['paths'][key]
-                    for key in ('api_token', 'private_key', 'known_hosts', 'ca_file')),
+                    for key in credential_names(cfg)),
             'Reconciliation cannot import or relocate persistent ownership')
-    identity = generation.backend(work, {'vmid': cfg['guest']['vmid'], 'node': cfg['site']['node']})[1]
+    identity = generation.backend(work, target.member(cfg))[1]
     expected_identity = current.backend(work, original)[1]
     if expected_identity is None:
         expected_identity = read_json(Path(original['operation'])/'infrastructure-complete.json', private=True)['state_identity']
@@ -454,10 +469,15 @@ def reconcile(cfg, operation, selected_path, selected, *, reason, actor_context,
     inspect = attempt_directory(recovery, 'forward-infrastructure') if pending_forward else recovery/'infrastructure'
     private_directory(inspect, create=not inspect.exists())
     infrastructure, binding = (cfg, selected['binding']) if staging_growth is None else staging_growth
-    proxmox_guest.infrastructure(infrastructure, Path(infrastructure['deployment']['input_directory'])/'site.json',
-        work, inspect, binding, state_identity=identity,
-        previous_configuration=original_cfg if staging_growth is None else infrastructure,
-        recovery=True, verify_only=True)
+    if target.physical(cfg):
+        import physical_host
+        require(staging_growth is None and physical_host.observe(cfg) == identity,
+                'Verify the exact physical machine without a provider apply')
+    else:
+        proxmox_guest.infrastructure(infrastructure, Path(infrastructure['deployment']['input_directory'])/'site.json',
+            work, inspect, binding, state_identity=identity,
+            previous_configuration=original_cfg if staging_growth is None else infrastructure,
+            recovery=True, verify_only=True)
     if staging_growth is not None:
         name = 'backup-staging-after.json'
         before = read_json(operation/name, private=True)
@@ -476,7 +496,7 @@ def reconcile(cfg, operation, selected_path, selected, *, reason, actor_context,
         routes = attempt_directory(recovery, 'routes')
         component_routed.run(cfg, Path(cfg['deployment']['input_directory'])/'site.json',
                              work, routes, selected['binding'], historical=True)
-    state_hash, identity = generation.backend(work, {'vmid': cfg['guest']['vmid'], 'node': cfg['site']['node']})
+    state_hash, identity = generation.backend(work, target.member(cfg))
     record = {'schema': current.OWNER, 'status': 'reconciled', 'binding': selected['binding'],
               'phase_inputs': selected['phase_inputs'], 'state_sha256': state_hash,
               'state_identity': identity, 'workflow': hold['workflow'],
@@ -486,12 +506,15 @@ def reconcile(cfg, operation, selected_path, selected, *, reason, actor_context,
     verified(work, recovery, 'reconciled', recovery/'owner.json', state_hash, identity,
              resolved(work, operation, hold), reason=reason)
     release(work, hold)
-    return {'status': 'reconciled', 'vmid': cfg['guest']['vmid']}
+    return {'status': 'reconciled', **target.binding(cfg)}
 
 
 def reconcile_staging_growth(cfg, operation):
     """Verify a settled resize and intact previous controls before resuming ordinary CD."""
     import backup_staging
+
+    if target.physical(cfg):
+        return False
 
     evidence = operation/'staging-growth'
     if not current.exists(evidence/'result.json'):

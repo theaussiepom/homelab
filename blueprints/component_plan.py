@@ -32,6 +32,7 @@ import component_accounts
 import component_renovate
 import component_addresses
 import component_backup
+import component_physical
 from component_adapters import adapter
 from component_errors import at, checked
 
@@ -67,6 +68,7 @@ class Resolver:
 
     def validate(self):
         for collection, check in (('guest_templates', types.template), ('app_profiles', types.profile),
+                                  ('host_templates', component_physical.template),
                                   ('software', types.software), ('runtime_profiles', types.runtime),
                                   ('health_profiles', types.health),
                                   ('monitoring_profiles', component_monitoring.profile),
@@ -87,8 +89,8 @@ class Resolver:
                         from authentik_releases import plugin
                         plugin(self.library_sources.document(f'apps/{name}/image-update.yaml'))
         for collection, check in (('contexts', types.context), ('networks', types.network),
-                                  ('guests', types.guest), ('apps', types.app)):
-            for name, value in self.site[collection].items():
+                                  ('guests', types.guest), ('hosts', component_physical.host), ('apps', types.app)):
+            for name, value in self.site.get(collection, {}).items():
                 checked(check, value, collection, name)
         for name, value in self.policy['network'].items():
             checked(types.network_policy, value, 'policies', 'network', name)
@@ -105,8 +107,13 @@ class Resolver:
             checked(types.device,value,'devices',name)
             with at('devices',name):
                 require(value['context'] in self.site['contexts'],'component.reference')
-                require(value['capability'] in self.site['contexts'][value['context']].get('capabilities', {}),
-                        'component.reference')
+                context = self.site['contexts'][value['context']]
+                if context['backend'] == component_physical.BACKEND:
+                    require(value.get('host') in self.site.get('hosts', {}) and
+                            self.site['hosts'][value['host']]['context'] == value['context'],
+                            'component.reference')
+                else:
+                    require(value.get('capability') in context.get('capabilities', {}), 'component.reference')
 
     def image_values(self):
         references = {image for row in self.library['software'].values()
@@ -139,6 +146,7 @@ class Resolver:
             require(name not in RESERVED, 'component.reserved-id')
             require(value['context'] in self.site['contexts'] and value['template'] in self.library['guest_templates'])
             context = self.site['contexts'][value['context']]
+            require(context['backend'] == 'proxmox-lxc', 'component.guest-backend')
             require('external' in context['api_endpoint'], 'component.reference')
             api = self.endpoint(context['api_endpoint'])
             authority = (api['address'], context['node'])
@@ -228,6 +236,11 @@ class Resolver:
     def app_values(self):
         owned_services, native_units, phases, owned_devices = set(), set(), set(), set()
         for name, value in self.site['apps'].items():
+            if 'host' in value:
+                require(value['host'] in self.site.get('hosts', {}), 'component.reference')
+                value = {**{key: item for key, item in value.items() if key != 'host'}, 'guest': value['host']}
+            else:
+                require(value['guest'] in self.site['guests'], 'component.reference')
             require(name not in RESERVED, 'component.reserved-id')
             require(value['guest'] in self.guests and value['profile'] in self.library['app_profiles'])
             profile = self.library['app_profiles'][value['profile']]
@@ -242,6 +255,8 @@ class Resolver:
             app['adapter'] = profile['adapter']
             app['display_name'] = value.get('display_name', profile['display_name'])
             guest = self.guests[value['guest']]
+            require('physical' not in guest or profile['adapter'] in ('otbr', 'unbound'),
+                    'component.physical-adapter')
             identity = copy.deepcopy(value.get('identity', {}))
             if value['lifecycle'] == 'retained':
                 require({'phase', 'runtime_id'} <= set(identity))
@@ -310,6 +325,7 @@ class Resolver:
                     require(device_id in self.site['devices'])
                     device = self.site['devices'][device_id]
                     require(device['context'] == guest['context'] and device['type'] == requirement['type'])
+                    require('physical' not in guest or device.get('host') == value['guest'], 'physical.device-owner')
                     key = (device['context'], device['path'])
                     require(key not in owned_devices)
                     owned_devices.add(key)
@@ -452,6 +468,9 @@ class Resolver:
         result = {}
         for name, context in self.site['contexts'].items():
             require(all(secret in self.site['secret_sources'] for secret in context['credentials'].values()))
+            if context['backend'] == component_physical.BACKEND:
+                result[name] = copy.deepcopy(context)
+                continue
             api = self.endpoint(context['api_endpoint'])
             require('external' in context['api_endpoint'] and api['protocol'] == 'https' and api['port'] == 8006)
             result[name] = dict(context, api_endpoint='https://' + api['address'] + ':8006')
@@ -505,7 +524,9 @@ class Resolver:
                     role = row['interface']
                     require(isinstance(binding.get('interfaces', {}).get(role), str))
                     resolve('interfaces', role)
-                    row['interface'] = 'net' + str(guest['interfaces'][binding['interfaces'][role]]['slot'])
+                    interface = guest['interfaces'][binding['interfaces'][role]]
+                    row['interface'] = (interface['name'] if 'physical' in guest
+                                        else 'net' + str(interface['slot']))
                 for field in ('source', 'destination', 'port'):
                     if isinstance(row.get(field), dict):
                         ref_kind, role = next(iter(row[field].items()))
@@ -633,8 +654,10 @@ class Resolver:
                     require({'memory_mib', 'cpu_limit', 'pids_limit'} <= set(settings), 'component.runtime-incomplete')
                     total += settings['memory_mib']
                     if settings.get('cap_add'):
-                        require(app['adapter'] == 'homeassistant' and service == 'homeassistant'
-                                and 'mdns' in app['properties'], 'component.runtime-capability')
+                        require((app['adapter'] == 'homeassistant' and service == 'homeassistant'
+                                and 'mdns' in app['properties']) or
+                                (app['adapter'] == 'otbr' and service == 'otbr' and 'physical' in guest
+                                 and settings['cap_add'] == ['NET_ADMIN']), 'component.runtime-capability')
                 if app['adapter'] == 'homeassistant' and 'mdns' in app['properties']:
                     mdns = sources.closed(app['properties']['mdns'], ('interface', 'startup'))
                     require(mdns['interface'] in app['interfaces'] and
@@ -664,6 +687,11 @@ class Resolver:
         images = self.image_values()
         self.external_values()
         self.guest_values()
+        component_physical.resolve(self, RESERVED)
+        require(disabled is None or isinstance(disabled, list), 'component.disabled')
+        disabled = [] if disabled is None else disabled
+        require(all(isinstance(key, str) and key in self.guests for key in disabled)
+                and len(set(disabled)) == len(disabled), 'component.disabled')
         self.app_values()
         component_secrets.bind(self)
         self.endpoint_values()
@@ -690,16 +718,12 @@ class Resolver:
         component_authentik_blueprints.bind_ingress_guards(self, exposure)
         component_renovate.bind(self)
         canonical_accounts = component_accounts.bind(self, dependencies['accounts'])
-        monitoring = component_monitoring.bind(self, exposure)
+        monitoring = component_monitoring.bind(self, exposure, disabled=disabled)
         component_identity.bind(self)
         backup = component_backup.bind(self)
         component_traffic.bind(self, exposure)
         import component_routed_checks
         routed = component_routed_checks.bind(self, exposure, dependencies)
-        require(disabled is None or isinstance(disabled, list), 'component.disabled')
-        disabled = [] if disabled is None else disabled
-        require(all(isinstance(key, str) and key in self.guests for key in disabled)
-                and len(set(disabled)) == len(disabled), 'component.disabled')
         enabled = [key for key in self.guests if key not in disabled]
         require(all(target in enabled for key in enabled
                     for target in dependencies['guest_dependencies'][key] + routed.get('deferred_routed_checks', {}).get(key, {}).get('needs', [])), 'component.disabled-dependency')

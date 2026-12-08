@@ -19,6 +19,7 @@ The `renovate` adapter requires `database: {name, user}` and `repositories`. Pos
 | windfront | Required ordered `instances` list binds each plain display name to a declared HTTP connection. See the [standalone WindFront contract](windfront.md). |
 | music_assistant | Empty object only |
 | scrypted | Empty object only; decoder and NAS admission are fixed adapter checks |
+| otbr | Explicit UART baud rate, hardware flow control and log level; physical placement binds the radio, local state and Thread infrastructure VLAN. See [physical hosts](physical-hosts.md). |
 | mariadb / influxdb | Empty object only |
 
 ## Authentik and Zabbix
@@ -233,6 +234,7 @@ mqtt_explorer:
   connection_name: Example broker
 music_assistant: {}
 scrypted: {}
+otbr: {baudrate: 460800, flow_control: true, log_level: 6}
 windfront: {instances: [{connection: primary, name: Floor one}]}
 mariadb: {}
 influxdb: {}

@@ -57,6 +57,7 @@ def lower_guest(plan, guest_id, *, inputs=INPUTS):
     plan.check()
     require(guest_id in plan.resolved['guests'], 'component.reference')
     guest = plan.resolved['guests'][guest_id]
+    physical = 'physical' in guest
     context = plan.resolved['contexts'][guest['context']]
     provider = provider_config(plan, guest_id)
     runtime = runtime_config(plan, guest_id)
@@ -98,18 +99,22 @@ def lower_guest(plan, guest_id, *, inputs=INPUTS):
             required[row['source']] = expected
     capabilities = ['linux'] + (['docker'] if any(adapter(app['adapter'])['services']
         for app in runtime['applications'].values()) else [])
-    cfg = {'schema': CONFIG_SCHEMA, **provider, 'routes': component_routes.provider_routes(plan, guest_id),
-        'paths': {**copy.deepcopy(context['paths']), 'ca_file': context['trust']['ca_file'],
-            'known_hosts': context['trust']['known_hosts'],
-            'api_token': _credential(plan, context, 'api_token'),
+    cfg = {'schema': 'homelab-component-host-v1' if physical else CONFIG_SCHEMA, **provider,
+        **({} if physical else {'routes': component_routes.provider_routes(plan, guest_id)}),
+        'paths': {**copy.deepcopy(context['paths']),
+            **({'bootstrap_receipt': str(Path(context['trust']['bootstrap_directory'])/(guest_id+'.json'))}
+               if physical else {'ca_file': context['trust']['ca_file'],
+                'api_token': _credential(plan, context, 'api_token')}),
+            'known_hosts': (str(Path(context['trust']['known_hosts_directory'])/guest_id)
+                            if physical else context['trust']['known_hosts']),
             'private_key': _credential(plan, context, 'ssh_private_key')},
         'deployment': {'contract': 3, 'capabilities': capabilities,
             'input_identity': '${input_identity}', 'input_directory': '${inputs}',
             'runtime_file': '${inputs}/component-runtime.json', 'lifecycle': guest['lifecycle'],
-            'protected_guests': copy.deepcopy(context['protected_guests']),
+            **({} if physical else {'protected_guests': copy.deepcopy(context['protected_guests'])}),
             'applications': applications, 'payload_phases': payload_phases,
             'phases': ['preparation', *checks]},
-        'app': {'vmid': guest['identity']['vmid'],
+        'app': {**({'host_id': guest_id} if physical else {'vmid': guest['identity']['vmid']}),
             'hostname': guest['identity']['hostname'], 'memory_mib': guest['resources']['memory_mib'],
             'address': guest['control']['address'], 'mac': guest['control']['mac'],
             'packages': copy.deepcopy(software['packages']), 'repositories': repositories,
@@ -138,14 +143,14 @@ def lower_guest(plan, guest_id, *, inputs=INPUTS):
         if 'group' in plan.resolved['backup']:
             files['backup-group.json'] = encoded(plan.resolved['backup']['group']).decode()
             files['backup-management.json'] = encoded(plan.resolved['backup']['management']).decode()
-    if 'serial_device' in provider['guest']:
+    if not physical and 'serial_device' in provider['guest']:
         devices = [plan.site['devices'][ref] for app in plan.resolved['apps'].values()
                    if app['guest'] == guest_id for ref in app.get('devices', {}).values()]
         capability = context['capabilities'][devices[0]['capability']]
         source = plan.site['secret_sources'][capability['ssh_private_key']]
         require(source['type'] == 'file', 'component.context-file-credential')
         cfg['paths'].update(host_device_key=source['path'], host_known_hosts=capability['known_hosts'])
-    if 'recording_mount' in provider['guest']:
+    if not physical and 'recording_mount' in provider['guest']:
         selected = [row for row in context.get('capabilities', {}).values() if row['type'] == 'nfs-attachment']
         require(len(selected) == 1, 'component.nfs-attachment-capability')
         source = plan.site['secret_sources'][selected[0]['ssh_private_key']]
@@ -185,7 +190,7 @@ def lower_guest(plan, guest_id, *, inputs=INPUTS):
         files['component-native.json'] = encoded(native).decode()
     files['component-runtime.json'] = encoded(runtime).decode()
     files['site.json'] = encoded(cfg).decode()
-    return {'schema': PACKET_SCHEMA, 'guest': guest_id,
+    return {'schema': 'homelab-component-host-deployment-v1' if physical else PACKET_SCHEMA, 'guest': guest_id,
             'enabled': guest_id in plan.resolved['enabled'], 'identity': identity, 'files': files}
 
 

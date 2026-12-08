@@ -2,6 +2,7 @@
 from pathlib import Path
 import json
 import re
+import component_target as target
 from private_io import require,digest,encoded,private_directory,read_json,regular,sha
 from plan_policy import RESOURCES, IP_FILTER_RESOURCE, ip_filter_values, ip_filter_slots, resource_fields
 from custody_records import decode,read_existing,no_markers
@@ -27,10 +28,13 @@ def absolute(value):
 def component_binding(binding):
     """The same closed common input binding for complete and failed phases."""
     require(isinstance(binding,dict),'Preserve the component ordinary binding')
-    required={'schema','vmid','site_sha256','source_sha256','input_identity','app_inputs_directory','input_hashes'}
+    require(len({'vmid', 'host_id'} & set(binding)) == 1,
+            'Use the closed component ordinary binding')
+    selected, _ = target.identifier(binding)
+    required={'schema',selected,'site_sha256','source_sha256','input_identity','app_inputs_directory','input_hashes'}
     optional={'coordinated_custody_sha256','initial_ordinary_sha256'}
     require(required<=set(binding)<=required|optional and len(set(binding)&optional)<=1
-            and binding['schema']==BINDING_SCHEMA and type(binding['vmid']) is int and binding['vmid']>0,
+            and binding['schema']==BINDING_SCHEMA,
             'Use the closed component ordinary binding')
     for field in ('site_sha256','source_sha256','input_identity',*(set(binding)&optional)):
         fingerprint(binding[field])
@@ -114,6 +118,9 @@ def component_success(value, operation):
 
 def backend(work, member):
     """Project identity without freezing mutable attributes or serial/hash."""
+    if 'host_id' in member:
+        from physical_host import backend as physical_backend
+        return physical_backend(work, member)
     raw = read_existing(work / "terraform.tfstate")
     value = decode(raw)
     require(isinstance(value, dict) and value.get("version") == 4
@@ -156,6 +163,8 @@ def backend(work, member):
 
 def identity_extension(previous, current, slots):
     """Only selected new filters may extend a genuine infrastructure checkpoint."""
+    if isinstance(current, dict) and current.get('schema') == 'homelab-physical-state-v1':
+        return previous is None or previous == current
     return (isinstance(current, dict) and set(current.get('resources', {})) == set(resource_fields(slots))
             and (previous is None or current.get('lineage') == previous.get('lineage')
                  and all(current['resources'].get(address) == fields
@@ -179,7 +188,7 @@ def plan_identity(value, identity, *, ip_filter_slots=()):
 def binding(value):
     """New ordinary inputs have only the permanent seven-field binding."""
     component_binding(value)
-    require(set(value)=={'schema','vmid','site_sha256','source_sha256','input_identity',
+    require(set(value)=={'schema',target.identifier(value)[0],'site_sha256','source_sha256','input_identity',
                         'app_inputs_directory','input_hashes'},'Use only normal component input fields')
     from component_guest import path
     path(value['app_inputs_directory'])
@@ -218,7 +227,7 @@ def sealed_inputs(selected):
     hashes=static(cfg,site)
     require(all(selected['input_hashes'].get(path)==value for path,value in hashes.items()),
             'Preserve every prior sealed static input')
-    require(cfg.get('schema')=='homelab-component-guest-v1' and cfg['guest']['vmid']==selected['vmid']
+    require(cfg.get('schema') in target.SCHEMAS and target.binding(cfg) == {target.identifier(selected)[0]:target.identifier(selected)[1]}
             and cfg['deployment']['input_directory']==str(directory)
             and selected['app_inputs_directory']==str(directory/'applications')
             and cfg['deployment']['input_identity']==selected['input_identity']
@@ -233,7 +242,8 @@ def previous(attempt):
     raw=regular(attempt.receipt,private=True);value=decode(raw)
     require(isinstance(value,dict)and isinstance(value.get('operation'),str),
             'Existing ownership requires a genuine component ordinary success')
-    require(isinstance(value.get('binding'),dict) and value['binding'].get('vmid')==attempt.vmid,
+    component_binding(value.get('binding'))
+    require(target.identifier(value['binding'])==target.identifier(target.binding(attempt.cfg)),
             'Preserve the prior component guest binding')
     operation=Path(value['operation'])
     import component_current
@@ -242,9 +252,7 @@ def previous(attempt):
             'Preserve the exact canonical and immutable component success')
     selected=value['binding']
     cfg,apps=sealed_inputs(selected)
-    require(cfg['site']['node']==attempt.cfg['site']['node']
-            and cfg['site']['api_endpoint']==attempt.cfg['site']['api_endpoint']
-            and all(cfg['guest'][key]==attempt.cfg['guest'][key]for key in('vmid','hostname'))
+    require(target.same_owner(cfg, attempt.cfg)
             and set(value['phase_inputs'])==set(cfg['deployment']['phases'])
             and cfg['deployment']['payload_phases']=={phase:proof['app']for phase,proof in value['phase_inputs'].items()if proof is not None},
             'Preserve the prior component guest and phase owners')
@@ -281,7 +289,7 @@ def current(attempt):
         if attempt.hold.exists()or attempt.hold.is_symlink():
             require(regular(attempt.hold,private=True)==encoded(attempt.marker),
                     'Preserve exact first fresh run hold ownership')
-            state_hash,identity=backend(attempt.work,{'vmid':attempt.vmid,'node':attempt.cfg['site']['node']})
+            state_hash,identity=backend(attempt.work,target.member(attempt.cfg))
             ready=decode(read_existing(attempt.operation/'infrastructure-complete.json'))
             require(ready.get('binding')==attempt.binding and ready.get('state_sha256')==state_hash
                     and ready.get('state_identity')==identity,
@@ -289,13 +297,13 @@ def current(attempt):
             require(not any(p!=attempt.operation for p in attempt.work.glob('ordinary-*')),
                     'A fresh attempt cannot adopt prior ordinary history')
             return identity
-        require(not(attempt.work/'terraform.tfstate').exists(),
+        require(not target.state_path(attempt.work,target.member(attempt.cfg)).exists(),
                 'Fresh source cannot adopt an existing backend')
         return None
     value,_,_=old
     require(value['workflow']==attempt.workflow and value['run_number']<=attempt.run_number,
             'Preserve the current workflow and reject older runs')
-    state_hash,identity=backend(attempt.work,{'vmid':attempt.vmid,'node':attempt.cfg['site']['node']})
+    state_hash,identity=backend(attempt.work,target.member(attempt.cfg))
     previous_hash=digest(encoded(value))
     # Canonical bytes are generated with encoded(); a reformatted pointer cannot
     # acquire a different prior-success identity under unchanged immutable proof.
@@ -323,7 +331,7 @@ def current(attempt):
     require(effective_identity is None or effective_identity==identity
             or (attempt.hold.exists() or attempt.hold.is_symlink())
             and identity_extension(value['state_identity'], identity,
-                                   ip_filter_slots(attempt.cfg['guest']['interfaces'])),
+                                   () if target.physical(attempt.cfg) else ip_filter_slots(attempt.cfg['guest']['interfaces'])),
             'Preserve the existing backend resource identity')
     canonical=Path(value['operation']);epoch=tuple(int(x)for x in canonical.name.partition('-')[2].split('-'))
     for path in attempt.work.iterdir():
@@ -338,7 +346,7 @@ def current(attempt):
             envelope=decode(read_existing(started_path))
             selected=envelope.get('binding')if isinstance(envelope,dict)else None
             if isinstance(selected,dict)and selected.get('schema')==BINDING_SCHEMA:
-                require(selected.get('vmid')==attempt.vmid and envelope.get('workflow')==attempt.workflow
+                require(target.identifier(selected)==target.identifier(attempt.binding) and envelope.get('workflow')==attempt.workflow
                         and type(envelope.get('run_number'))is int
                         and 0<envelope['run_number']<=value['run_number'],
                         'Preserve foreign or newer component history')

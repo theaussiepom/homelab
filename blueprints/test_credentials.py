@@ -66,6 +66,92 @@ class CredentialTests(unittest.TestCase):
     def save(self):
         self.packet.write_text(json.dumps(self.value))
 
+    def physical(self):
+        import component_packet
+        import component_physical
+        import physical_onboarding
+        from test_component_physical import PhysicalPlan, thread_library, thread_site
+        from test_physical_onboarding import image
+        source = thread_site()
+        source['contexts']['pis']['trust'] = {'known_hosts_directory': str(self.directory/'trust'),
+            'bootstrap_directory': str(self.directory/'bootstrap')}
+        source['contexts']['pis']['paths']['state_root'] = str(self.root/'state')
+        source['secret_sources']['ssh']['path'] = str(self.key)
+        plan = PhysicalPlan().resolve(source, thread_library())
+        self.value = component_packet.lower_guest(plan, 'pi-router')
+        selected = component_physical.onboarding(plan, 'pi-router',
+            {'framework': '1'*40, 'stack': '2'*40, 'site': '3'*40})
+        marker = {'schema': 'homelab-physical-bootstrap-v1', 'configuration': selected,
+            'configuration_sha256': physical_onboarding.digest(selected), 'os_image': image(),
+            'access_public_key': self.public,
+            'host_public_key': ' '.join((self.root/'other.pub').read_text().split()[:2])}
+        self.environment.pop('PROXMOX_APP_TOKEN')
+        self.environment['PHYSICAL_BOOTSTRAP_JSON'] = json.dumps(marker)
+        self.save()
+        return marker
+
+    def test_physical_key_and_public_trust_are_bound_once_without_pve_or_network_learning(self):
+        marker = self.physical()
+        self.assertEqual(credentials.bind(self.packet, self.environment)['files_created'], 3)
+        receipt = self.directory/'bootstrap/pi-router.json'
+        trust = self.directory/'trust/pi-router'
+        self.assertEqual(json.loads(receipt.read_text()), marker)
+        self.assertEqual(trust.read_text(), '198.18.25.7 '+marker['host_public_key']+'\n')
+        self.assertFalse(self.token.exists())
+        for path in (receipt, trust, self.key): self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        before = {path: path.read_bytes() for path in (receipt, trust, self.key)}
+        self.assertEqual(credentials.bind(self.packet, self.environment)['files_created'], 0)
+        self.assertEqual(before, {path: path.read_bytes() for path in before})
+        with self.assertRaises(ValueError):
+            credentials.bind(self.packet, dict(self.environment, PROXMOX_APP_TOKEN='unexpected'))
+        trust.write_text('changed\n')
+        with self.assertRaisesRegex(ValueError, 'never rotate'):
+            credentials.bind(self.packet, self.environment)
+
+    def test_physical_receipt_failures_do_not_write_credentials_or_trust(self):
+        import copy
+        from unittest.mock import patch
+        marker = self.physical()
+        changes = [lambda m: m.update(schema='other'), lambda m: m.update(secret='not permitted'),
+            lambda m: m.update(configuration_sha256='f'*64),
+            lambda m: m['configuration'].update(target='another'),
+            lambda m: m['configuration']['management'].update(address='198.18.25.8/24'),
+            lambda m: m.update(host_public_key=m['access_public_key']),
+            lambda m: m.update(host_public_key='ssh-ed25519 invalid'),
+            lambda m: m['os_image'].update(url='https://example.invalid/image.img.xz')]
+        for change in changes:
+            changed = copy.deepcopy(marker); change(changed)
+            with self.subTest(change=changes.index(change)), patch.object(credentials.subprocess, 'run') as remote, self.assertRaises(ValueError):
+                credentials.bind(self.packet, dict(self.environment, PHYSICAL_BOOTSTRAP_JSON=json.dumps(changed)))
+            remote.assert_not_called()
+            self.assertEqual(list(self.directory.iterdir()), [])
+        for text in ('', '{}', 'x'*16385, 'not-json'):
+            with self.subTest(text=text[:20]), self.assertRaises(ValueError):
+                credentials.bind(self.packet, dict(self.environment, PHYSICAL_BOOTSTRAP_JSON=text))
+        with self.assertRaisesRegex(ValueError, 'must match'):
+            credentials.bind(self.packet, dict(self.environment, APPLICATION_SSH_KEY=(self.root/'other').read_text()))
+        self.assertEqual(list(self.directory.iterdir()), [])
+
+    def test_physical_directory_creation_is_bounded_and_revalidates_a_concurrent_creator(self):
+        from unittest.mock import patch
+        self.physical()
+        original = credentials.files.private_directory
+        raced = []
+        def concurrent(path, **kwargs):
+            if kwargs.get('create') and not raced:
+                path.mkdir(mode=0o700); raced.append(path)
+                raise FileExistsError(path)
+            return original(path, **kwargs)
+        with patch.object(credentials.files, 'private_directory', side_effect=concurrent):
+            self.assertEqual(credentials.bind(self.packet, self.environment)['files_created'], 3)
+        self.assertEqual(len(raced), 1)
+        cfg = json.loads(self.value['files']['site.json'])
+        cfg['paths']['bootstrap_receipt'] = str(self.directory.joinpath(*(['deep']*17), 'pi-router.json'))
+        self.value['files']['site.json'] = json.dumps(cfg)
+        self.save()
+        with self.assertRaisesRegex(ValueError, 'Bound physical credential directories'):
+            credentials.bind(self.packet, self.environment)
+
     def test_command_line_binds_private_credentials_and_suppresses_failed_input(self):
         import os
 

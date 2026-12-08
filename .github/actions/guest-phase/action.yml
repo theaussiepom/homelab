@@ -16,7 +16,7 @@ inputs:
     required: true
   PROXMOX_APP_TOKEN:
     description: Existing scoped credential
-    required: true
+    required: false
   authentik_oidc_client_1:
     description: Existing scoped credential
     required: false
@@ -145,6 +145,7 @@ runs:
       PHASE: ${{ inputs.phase }}
       PROXMOX_APP_TOKEN: ${{ inputs.PROXMOX_APP_TOKEN }}
       APPLICATION_SSH_KEY: ${{ inputs.APPLICATION_SSH_KEY }}
+      PHYSICAL_BOOTSTRAP_JSON: ${{ vars.PHYSICAL_BOOTSTRAP_JSON }}
       PROXMOX_NFS_SSH_KEY: ${{ inputs.PROXMOX_NFS_SSH_KEY }}
     run: python3 framework-source/blueprints/credentials.py --packet "$RUNNER_TEMP/guest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GUEST}-${PHASE}.json"
     shell: bash

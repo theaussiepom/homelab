@@ -208,7 +208,7 @@ def model(plan):
                 if selected['workflow_secret'] not in secrets:
                     secrets.append(selected['workflow_secret'])
             phases.append({'id': phase, 'name': title, 'application': app_id, 'inputs': inputs})
-        if monitored is not None:
+        if 'monitoring' in guests[guest] or monitored is not None and 'physical' not in guests[guest]:
             phases.append({'id': AGENT_PHASE, 'name': 'Zabbix agent', 'application': None, 'inputs': {}})
         if 'backup' in guests[guest]:
             inputs = {'PBS_API_TOKEN': {'environment': 'PBS_API_TOKEN', 'workflow_secret': 'PBS_API_TOKEN'}} if operational_backup else {}
@@ -218,6 +218,8 @@ def model(plan):
         result['guests'][guest] = {'name': guest_title,
                                   'needs': ['selection', *(['_backup'] if operational_backup and 'backup' in guests[guest] else []), *dependencies[guest]],
                                   'phases': phases, 'workflow_secrets': secrets}
+        if 'physical' in guests[guest]:
+            result['guests'][guest]['physical'] = True
     owners = {owner: {'name': label(row['name']), 'needs': row['needs'],
                       'endpoint_count': len(resolved['routed_checks'][owner]['rows']),
                       **({'row_needs': row['row_needs']} if 'row_needs' in row else {})}

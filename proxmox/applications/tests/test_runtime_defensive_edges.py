@@ -121,6 +121,7 @@ class CurrentPhaseBoundaries(unittest.TestCase):
             ready={'state_sha256':sha(state),'changed':False}
             attempt=object.__new__(deployment_state.DeploymentAttempt)
             attempt.work=root;attempt.operation=operation;attempt.hold=hold;attempt.binding=binding
+            attempt.backend_path=state
             attempt.marker=marker;attempt.phases=['preparation','worker']
             attempt.cfg={'deployment':{'input_identity':'c'*64,'payload_phases':{'worker':'selected'}}}
             started=operation/'preparation-started.json';write_new(started,encoded(marker))

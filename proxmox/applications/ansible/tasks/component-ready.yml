@@ -6,10 +6,10 @@
       - app.hostname == ansible_facts.hostname
       - app.address in ansible_facts.all_ipv4_addresses
       - app.mac | lower in (ansible_facts.interfaces | map('extract', ansible_facts) | selectattr('macaddress', 'defined') | map(attribute='macaddress') | map('lower') | list)
-      - ansible_facts.virtualization_type == 'lxc'
+      - (ansible_facts.virtualization_type == 'lxc') if component_physical is not defined else (ansible_facts.virtualization_role != 'guest')
       - ansible_facts.distribution == 'Debian'
       - ansible_facts.distribution_major_version == '13'
-      - ansible_facts.architecture == 'x86_64'
+      - ansible_facts.architecture == ('aarch64' if component_physical is defined else 'x86_64')
       - app.capture is not defined
 
 - name: Install bounded fresh-directory preparation

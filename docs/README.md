@@ -26,6 +26,9 @@ For separate browser and device paths, use [Separate web access from device comm
 
 ## Operate or extend
 
+[Physical Pi onboarding](guides/physical-onboarding.md) combines verified media
+preparation and standard first boot, then hands configuration to ordinary CD.
+
 [Operations](operations/README.md) links preparation, first installation, verification, updates and [troubleshooting](operations/troubleshooting.md). [Host bootstrap, installer and recovery](framework-reference.md) have separate contracts and are not application recovery shortcuts.
 
 [Maintain root SSH public keys](guides/root-ssh-keys.md) explains initial

@@ -7,6 +7,7 @@ A library is a versioned set of reusable definitions. Its root is `stack.json`; 
 | <a id="library-schema"></a>`schema` | Required string | `homelab-components-v1` |
 | <a id="library-kind"></a>`kind` | Required string | `library` |
 | <a id="library-guest-templates"></a>`guest_templates` | Required named map | Complete default resources/startup/security and optional selections |
+| <a id="library-host-templates"></a>`host_templates` | Optional named map, {} | [Physical platform and resource templates](physical-hosts.md#host-template) |
 | <a id="library-app-profiles"></a>`app_profiles` | Required named map | Adapter capability contracts |
 | <a id="library-software"></a>`software` | Optional named map, {} | Packages, image roles and repositories |
 | <a id="library-runtime-profiles"></a>`runtime_profiles` | Optional named map, {} | Limits/security and native memory reservations |

@@ -12,5 +12,12 @@
     "rule": "generic-api-key",
     "line": 329,
     "reason": "Expected SHA-256 of public synthetic OAuth fixture output, frozen from the old renderer for byte-parity verification; not an API credential."
+  },
+  {
+    "path": "blueprints/physical_onboarding.py",
+    "sha256": "46f1afe67543cc526ed24bea7669041566da4f1ba913ccc075a119ff0ec2f370",
+    "rule": "private-key",
+    "line": 156,
+    "reason": "Public OpenSSH BEGIN/END format literals used to validate a caller-supplied runtime host key; the source contains no private key payload. Exact file and line reviewed."
   }
 ]

@@ -9,6 +9,7 @@ import re
 import stat
 import component_generation
 import component_current
+import component_target as target
 from custody_records import no_markers, read_existing
 from component_payload import AppPayload, BINDING_SCHEMA
 from private_io import (
@@ -88,11 +89,14 @@ class DeploymentAttempt:
         self.cfg = cfg
         self.custody_identity = None
         self.receipt_checked = False
-        self.vmid = cfg["guest"]["vmid"]
+        self.target_id = target.key(cfg)
+        if not target.physical(cfg):
+            self.vmid = self.target_id
         self.root = Path(cfg["paths"]["state_root"])
-        self.work = self.root / str(cfg["guest"]["vmid"])
+        self.work = self.root / str(self.target_id)
+        self.backend_path = target.state_path(self.work, target.binding(cfg))
         self.binding = binding
-        require(prepare_inputs is None or (cfg.get('schema') == 'homelab-component-guest-v1'
+        require(prepare_inputs is None or (cfg.get('schema') in target.SCHEMAS
                 and binding is None and callable(prepare_inputs)),
                 'Only component static inputs may prepare under the existing attempt locks')
         self.prepare_inputs = prepare_inputs
@@ -103,7 +107,7 @@ class DeploymentAttempt:
         self.locks = ExitStack()
 
     def __enter__(self):
-        require(self.cfg.get('schema') == 'homelab-component-guest-v1',
+        require(self.cfg.get('schema') in target.SCHEMAS,
                 'New attempts require the component guest contract')
         if self.prepare_inputs is None:
             component_generation.binding(self.binding)
@@ -143,7 +147,7 @@ class DeploymentAttempt:
     def _require_backend(self):
         """Only an empty guest history may start without its backend."""
         try:
-            info = (self.work / "terraform.tfstate").lstat()
+            info = self.backend_path.lstat()
         except FileNotFoundError:
             records = [
                 self.work / name
@@ -159,6 +163,7 @@ class DeploymentAttempt:
             ]
             records.extend(self.work.glob("ordinary-*"))
             records.extend(self.work.glob("terraform.tfstate.*"))
+            records.extend(self.work.glob("physical-state.json*"))
             require(
                 not any(p.exists() or p.is_symlink() for p in records),
                 "Guest custody exists without its backend; no automatic recreation",
@@ -200,7 +205,7 @@ class DeploymentAttempt:
             require(
                 old.get("status") == "passed"
                 and old.get("binding") == self.binding
-                and old.get("state_sha256") == sha(self.work / "terraform.tfstate"),
+                and old.get("state_sha256") == sha(self.backend_path),
                 "A completed run changed its binding or backend; no replay",
             )
             require(
@@ -273,10 +278,9 @@ class DeploymentAttempt:
         begin(self)
 
     def infrastructure_complete(self, result):
-        state_hash, identity = component_generation.backend(self.work,
-            {'vmid':self.vmid,'node':self.cfg['site']['node']})
+        state_hash, identity = component_generation.backend(self.work, target.member(self.cfg))
         require(component_generation.identity_extension(self.custody_identity, identity,
-                    component_generation.ip_filter_slots(self.cfg['guest']['interfaces']))
+                    () if target.physical(self.cfg) else component_generation.ip_filter_slots(self.cfg['guest']['interfaces']))
                 and result['state_sha256'] == state_hash,
                 'The applied backend differs from its owned identity')
         self.custody_identity = identity
@@ -309,7 +313,7 @@ class DeploymentAttempt:
         )
         require(
             ready["binding"] == self.binding
-            and ready["state_sha256"] == sha(self.work / "terraform.tfstate")
+            and ready["state_sha256"] == sha(self.backend_path)
             and not (self.operation / (phase + "-started.json")).exists(),
             "Preserve changed or interrupted phase custody",
         )
@@ -340,7 +344,7 @@ class DeploymentAttempt:
             "Deployment hold ownership changed",
         )
         require(
-            sha(self.work / "terraform.tfstate") == ready["state_sha256"],
+            sha(self.backend_path) == ready["state_sha256"],
             "Backend state changed during the phase; preserve its hold and evidence",
         )
         selected = self._phase_payload(phase, payload)

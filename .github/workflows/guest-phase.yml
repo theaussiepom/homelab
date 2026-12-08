@@ -22,7 +22,7 @@ on:
       APPLICATION_SSH_KEY:
         required: true
       PROXMOX_APP_TOKEN:
-        required: true
+        required: false
       PROXMOX_NFS_SSH_KEY:
         required: false
       authentik_oidc_client_1:
@@ -172,6 +172,7 @@ jobs:
           PHASE: ${{ inputs.phase }}
           PROXMOX_APP_TOKEN: ${{ secrets.PROXMOX_APP_TOKEN }}
           APPLICATION_SSH_KEY: ${{ secrets.APPLICATION_SSH_KEY }}
+          PHYSICAL_BOOTSTRAP_JSON: ${{ vars.PHYSICAL_BOOTSTRAP_JSON }}
           PROXMOX_NFS_SSH_KEY: ${{ secrets.PROXMOX_NFS_SSH_KEY }}
         run: python3 framework-source/blueprints/credentials.py --packet "$RUNNER_TEMP/guest-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${GUEST}-${PHASE}.json"
       - name: Reconcile this phase

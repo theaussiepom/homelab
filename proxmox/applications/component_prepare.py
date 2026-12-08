@@ -26,7 +26,7 @@ from private_io import digest, encoded, read_json, regular, require
 # preview is not permission to execute an incomplete private input path.
 SUPPORTED = {'renovate', 'unbound', 'pihole', 'homeassistant', 'node_red', 'music_assistant', 'scrypted',
              'postgresql', 'mariadb', 'influxdb', 'bitwarden', 'pegaprox', 'winet',
-             'cloudbeaver', 'mqtt_explorer', 'authentik', 'mqtt', 'traefik', 'zabbix','zigbee2mqtt','windfront'}
+             'cloudbeaver', 'mqtt_explorer', 'authentik', 'mqtt', 'traefik', 'zabbix','zigbee2mqtt','windfront','otbr'}
 
 
 def sidecar(app,name,raw,payload):

@@ -117,6 +117,7 @@ Each named map contains at most 1024 entries. IDs match `[a-z][a-z0-9_-]{0,62}`.
 | <a id="site-networks"></a>`networks` | Named map, required | [Networks](networks.md) |
 | <a id="site-storage"></a>`storage` | Named map, required | Context/pool [storage declarations](storage.md) |
 | <a id="site-guests"></a>`guests` | Named map, required | Complete inline [guest](guests.md) or `{source: path}` |
+| <a id="site-hosts"></a>`hosts` | Named map, optional | Complete inline [physical host](physical-hosts.md) or `kind: host` source; omission selects no physical hosts |
 | <a id="site-apps"></a>`apps` | Named map, required | Complete inline [app](apps.md) or `{source: path}` |
 | <a id="site-connections"></a>`connections` | Named map, optional, {} | Complete [connection](connections.md) or typed source |
 | <a id="site-exposures"></a>`exposures` | Named map, optional, {} | Complete [exposure](exposures.md) or typed source |

@@ -1,0 +1,99 @@
+---
+- name: Require the bootstrap NetworkManager service
+  ansible.builtin.command:
+    argv: [systemctl, is-active, --quiet, NetworkManager]
+  changed_when: false
+
+- name: Create the owned firewall include directory
+  ansible.builtin.file:
+    path: /etc/nftables.d
+    state: directory
+    owner: root
+    group: root
+    mode: '0755'
+
+- name: Qualify ownership before changing the firewall entry point
+  ansible.builtin.command:
+    argv: [python3, -c, '{{ lookup("ansible.builtin.file", playbook_dir + "/../private_io.py") + "\n" + lookup("ansible.builtin.file", playbook_dir + "/../physical_firewall_guard.py") | replace("from private_io import regular, require", "") }}']
+  changed_when: false
+
+- name: Install only the declared additional VLAN profiles
+  ansible.builtin.copy:
+    dest: '{{ item.path }}'
+    content: '{{ item.content }}'
+    owner: root
+    group: root
+    mode: '0600'
+  loop: '{{ physical_network.profiles }}'
+  register: physical_vlan_profiles
+
+- name: Load changed NetworkManager profiles
+  ansible.builtin.command:
+    argv: [nmcli, connection, load, '{{ item.item.path }}']
+  loop: '{{ physical_vlan_profiles.results }}'
+  when: item.changed
+  changed_when: true
+
+- name: Read active connection identities
+  ansible.builtin.command:
+    argv: [nmcli, --terse, --fields, UUID, connection, show, --active]
+  register: physical_active_connections
+  changed_when: false
+
+- name: Activate only the additional declared VLANs
+  ansible.builtin.command:
+    argv: [nmcli, --wait, '30', connection, up, uuid, '{{ item.item.uuid }}']
+  loop: '{{ physical_vlan_profiles.results }}'
+  when: item.changed or item.item.uuid not in physical_active_connections.stdout_lines
+  changed_when: true
+
+- name: Install the owned Thread forwarding settings
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-homelab-thread.conf
+    content: '{{ physical_network.sysctl }}'
+    owner: root
+    group: root
+    mode: '0644'
+  register: physical_forwarding
+
+- name: Apply only the owned forwarding settings
+  ansible.builtin.command:
+    argv: [sysctl, --load, /etc/sysctl.d/60-homelab-thread.conf]
+  changed_when: physical_forwarding.changed
+  when: physical_network.sysctl | length > 0
+
+- name: Validate and install only the owned firewall table
+  ansible.builtin.copy:
+    dest: /etc/nftables.d/homelab.nft
+    content: '{{ physical_network.firewall }}'
+    owner: root
+    group: root
+    mode: '0600'
+    validate: '/usr/sbin/nft --check --file %s'
+
+- name: Retain the owned firewall entry point
+  ansible.builtin.copy:
+    dest: /etc/nftables.conf
+    content: '{{ physical_network.entry }}'
+    owner: root
+    group: root
+    mode: '0600'
+
+- name: Apply the owned firewall table atomically
+  ansible.builtin.command:
+    argv: [nft, --file, /etc/nftables.d/homelab.nft]
+  changed_when: false
+
+- name: Enable the standard network and firewall boot services
+  ansible.builtin.systemd_service:
+    name: '{{ item }}'
+    enabled: true
+  loop: [NetworkManager-wait-online.service, nftables.service]
+
+- name: Verify declared interfaces are connected
+  ansible.builtin.command:
+    argv: [nmcli, --get-values, GENERAL.STATE, device, show, '{{ item.name }}']
+  register: physical_connected
+  failed_when: physical_connected.stdout != '100 (connected)'
+  changed_when: false
+  loop: '{{ component_physical.interfaces }}'

@@ -4,6 +4,7 @@ import re
 
 import commands
 import component_generation as generation
+import component_target as target
 from component_payload import AppPayload, SCHEMA as APP_SCHEMA
 from custody_records import Snapshot, decode, no_markers
 from private_io import encoded, digest, private_directory, regular, require, write_new
@@ -125,7 +126,7 @@ def admission(attempt, previous, state_hash, identity):
     require(hold['operation'] == str(original) and hold['automatic_retry'] is False
             and hold['workflow'] == previous['workflow'] == attempt.workflow
             and type(hold['run_number']) is int and previous['run_number'] < hold['run_number'] < attempt.run_number
-            and hold['binding']['vmid'] == attempt.vmid
+            and target.identifier(hold['binding']) == target.identifier(attempt.binding)
             and hold['previous_ordinary_sha256'] == value['previous_ordinary_sha256']
             and commands.is_ancestor(attempt.workspace, previous['site_revision'], hold['site_revision'])
             and commands.is_ancestor(attempt.workspace, hold['site_revision'], attempt.site_revision),
@@ -139,9 +140,7 @@ def admission(attempt, previous, state_hash, identity):
             and type(checkpoint['changed']) is bool,
             'The current backend must exactly match the completed owned infrastructure checkpoint')
     cfg, _ = generation.sealed_inputs(hold['binding'])
-    require(cfg['site']['node'] == attempt.cfg['site']['node']
-            and cfg['site']['api_endpoint'] == attempt.cfg['site']['api_endpoint']
-            and all(cfg['guest'][field] == attempt.cfg['guest'][field] for field in ('vmid', 'hostname')),
+    require(target.same_owner(cfg, attempt.cfg),
             'Preserve the checkpoint provider and guest identity')
     # Reuse the exact static-input verifier, then retain its files in the same
     # bounded snapshot that is rechecked immediately before the one-use claim.
@@ -162,7 +161,7 @@ def claim(attempt):
         return
     raw, snapshot, state_hash, identity = selected
     snapshot.finish()
-    require(generation.backend(attempt.work, {'vmid': attempt.vmid, 'node': attempt.cfg['site']['node']}) ==
+    require(generation.backend(attempt.work, target.member(attempt.cfg)) ==
             (state_hash, identity), 'Infrastructure admission backend changed before claim')
     write_new(attempt.operation/REQUEST, raw)
     write_new(attempt.work/CLAIM, encoded({'schema': SCHEMA, 'admission_sha256': digest(raw),

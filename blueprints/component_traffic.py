@@ -68,7 +68,7 @@ def nic(guest,address):
     for index,row in enumerate(guest['provider_interfaces']):
         value=row.get('ipv4_endpoint')if row['ipv4']=='dhcp'else row['ipv4']
         if value!='manual'and str(ipaddress.IPv4Interface(value).ip)==address:
-            choices.append('net'+str(index))
+            choices.append(row['name'] if 'physical' in guest else 'net'+str(index))
     require(len(choices)==1,'component.traffic-interface')
     return choices[0]
 
@@ -127,7 +127,8 @@ def bind(resolver,exposures):
                 target=resolver.endpoint(requirement['target'])
                 connection(guest_id,target,guest['control']['address'],
                     dns=apps[target['app']]['adapter']in('pihole','unbound'))
-        references=resolver.site['guests'][guest_id].get('dns_servers',
+        collection = 'hosts' if 'physical' in guest else 'guests'
+        references=resolver.site[collection][guest_id].get('dns_servers',
             resolver.site['contexts'][guest['context']]['dns_servers'])
         for reference in references:
             target=resolver.endpoint(reference)
