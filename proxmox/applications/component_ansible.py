@@ -11,6 +11,7 @@ import component_input_secrets
 import component_discovery
 import component_app_hooks
 import component_ssh
+import component_target as target
 import bitwarden_runtime
 from application_contract import initializes_authentik_data, ordered_services
 import proxmox_guest
@@ -58,16 +59,22 @@ def variables(cfg, phase, *, payload=None, previously_owned=False, initialize_ru
     app = copy.deepcopy(cfg['app'])
     app.update(kind='component', start_services=phase != 'preparation')
     result = {'app':app, 'preparation_capabilities':cfg['deployment']['capabilities'],
-        'network_ready_interfaces':['eth'+str(index) for index,nic in enumerate(cfg['guest']['interfaces'])
+        'network_ready_interfaces':[(nic['name'] if target.physical(cfg) else 'eth'+str(index))
+                                    for index,nic in enumerate(target.target(cfg)['interfaces'])
                                     if nic['ipv4']!='manual'],
         'component_helpers':[], 'component_native_applications':[]}
     directory = Path(cfg['deployment']['input_directory'])
     native_path = directory/'component-native.json'
     native = read_json(native_path,private=True) if native_path.exists() else {}
     runtime = read_json(Path(cfg['deployment']['runtime_file']),private=True)
+    if target.physical(cfg):
+        result['component_physical'] = copy.deepcopy(cfg['host'])
+        import physical_network
+        result['physical_network'] = physical_network.render(cfg, runtime)
+        result['physical_network_files'] = physical_network.controls(result['physical_network'])
     if phase == 'preparation':
         require(payload is None, 'Preparation cannot consume an app secret payload')
-        if cfg['ssh_public_keys']:
+        if cfg.get('ssh_public_keys'):
             result['component_root_keys'] = component_ssh.transport(cfg['ssh_public_keys'], mode='install')
         for app_id, row in native.items():
             selected = runtime['applications'][app_id]
@@ -114,7 +121,8 @@ def variables(cfg, phase, *, payload=None, previously_owned=False, initialize_ru
             workload=next(kind for kind in ('postgresql','mysql') if kind in selected['profiles'])
             result['zabbix_agent']={'manage_database_accounts':True,'workloads':{workload:{
                 'uri':selected['database_uri'],'password_file':selected['database_password_file']}}}
-        result.update(monitoring_agent_package=monitoring_agent.AGENT_PACKAGE,
+        result.update(monitoring_agent_package=(monitoring_agent.ARM64_AGENT_PACKAGE
+            if target.physical(cfg) else monitoring_agent.AGENT_PACKAGE),
             monitoring_postgresql_package=monitoring_agent.POSTGRESQL_PACKAGE,
             monitoring_agent_configuration=monitoring_agent.configuration(cfg,password))
         import monitoring_paths
@@ -247,8 +255,13 @@ def run_phase(cfg, site, work, operation, expected, phase, *, payload=None, prev
         app=read_json(payload.directory/'application.json',private=True)
         if app['adapter']=='traefik':
             component_discovery.verify(cfg,app,regular(payload.directory/'provider-record.json',private=True))
-    proxmox_guest.dhcp_admission(cfg)
-    proxmox_guest.guest_trust(cfg,work)
+    if target.physical(cfg):
+        import physical_host
+        require(physical_host.observe(cfg) == physical_host.backend(work, target.member(cfg))[1],
+                'Physical identity changed before configuration')
+    else:
+        proxmox_guest.dhcp_admission(cfg)
+        proxmox_guest.guest_trust(cfg,work)
     phase_work=operation/phase
     private_directory(phase_work,create=True)
     selected=variables(cfg,phase,payload=payload,previously_owned=previously_owned,initialize_runtime=initialize_runtime)
@@ -259,7 +272,8 @@ def run_phase(cfg, site, work, operation, expected, phase, *, payload=None, prev
     phase_app['render_dir']=str(phase_work/'rendered')
     write(phase_work/'variables.json',selected)
     write(phase_work/'inventory.json',{'application':{'hosts':{cfg['app']['hostname']:{
-        'ansible_host':cfg['app']['address'],'ansible_user':'root'}}}})
+        'ansible_host':cfg['app']['address'],
+        'ansible_user':cfg['host']['ssh_user'] if target.physical(cfg) else 'root'}}}})
     playbook='component-preparation.yml' if phase=='preparation' else (
         'component-agent.yml' if phase==component_guest.AGENT_PHASE else
         'component-backup.yml' if phase==component_guest.BACKUP_PHASE else 'component-reconcile.yml')

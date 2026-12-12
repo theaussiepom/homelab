@@ -60,7 +60,13 @@ A monitoring profile requires type zabbix-agent and a nonempty, unique profiles 
 
 ## Devices
 
-A site device requires type serial, a context ID, path and capability ID. The path must be canonical and beneath /dev/serial/by-id/. The capability must exist in that context and have type serial-device. An app binds devices through its declared profile roles. Each physical device, identified by context and path, can have only one owner. This declaration does not discover a coordinator or test the physical device.
+A site serial device requires `type: serial`, a context ID and a canonical path
+beneath `/dev/serial/by-id/`. On Proxmox, `capability` selects the context's
+`serial-device` capability. On a [physical Pi](physical-hosts.md), `host`
+selects the owning physical host in that context instead; the branches cannot
+be combined. An app binds devices through its declared profile roles. Each
+device, identified by context and path, can have only one owner. This declaration
+does not discover a coordinator or test the physical device.
 
 ## Evidence and assets
 

@@ -5,12 +5,18 @@ from pathlib import Path
 import re
 
 import monitoring
+import component_target as target
 from private_io import require
 
 AGENT_PACKAGE = {
     'version': '1:7.0.32-1+debian13',
     'url': 'https://repo.zabbix.com/zabbix/7.0/debian/pool/main/z/zabbix/zabbix-agent2_7.0.32-1%2Bdebian13_amd64.deb',
     'sha256': 'd846b7f6b2eae0d5457decf6f0814df8169361d3335aa900d93e0eb838ab36e7',
+}
+ARM64_AGENT_PACKAGE = {
+    'version': '1:7.0.32-1+debian13',
+    'url': 'https://repo.zabbix.com/zabbix/7.0/debian-arm64/pool/main/z/zabbix/zabbix-agent2_7.0.32-1%2Bdebian13_arm64.deb',
+    'sha256': 'd8a8e21d51f66515893011873a2d96021a3960e68b9b628a0193ef48a50a05cf',
 }
 POSTGRESQL_PACKAGE = {
     'version': '1:7.0.32-1+debian13',
@@ -125,7 +131,10 @@ def validate_component(cfg):
                 'Bind each requested native workload to one supported selected application')
     require(len(profiles & {'postgresql', 'mysql'}) <= 1,
             'Multiple database monitoring sessions require a separate supported capability')
-    expected = cfg['site']['node'] + '-' + str(cfg['guest']['vmid'])
+    physical = target.physical(cfg)
+    expected = target.key(cfg) if physical else cfg['site']['node'] + '-' + str(cfg['guest']['vmid'])
+    require(not physical or profiles <= {'linux', 'docker'} and not set(selected) & optional,
+            'Physical agents do not consume PVE, server or database credentials')
     require(selected['hostname'] == selected['psk_identity'] == expected,
             'Bind monitoring to the declared context and guest identity')
     active = selected['server_active']
@@ -180,14 +189,20 @@ def validate_component(cfg):
     require(isinstance(members, list) and len(members) <= 32, 'Use the finite selected monitoring member inventory')
     identities = []
     for member in members:
-        fields = {'guest', 'vmid', 'guest_hostname', 'hostname', 'psk_identity', 'profiles'}
-        require(isinstance(member, dict) and type(member.get('vmid')) is int and member['vmid'] >= 100,
+        require(isinstance(member, dict), 'Bind a declared monitoring member guest')
+        physical_member = 'host_id' in member
+        fields = {'guest', 'host_id' if physical_member else 'vmid', 'guest_hostname', 'hostname', 'psk_identity', 'profiles'}
+        require((isinstance(member['host_id'], str) and member['host_id'] == member.get('guest') and
+                 re.fullmatch('[a-z][a-z0-9-]{0,62}', member['host_id'])) if physical_member else
+                type(member.get('vmid')) is int and member['vmid'] >= 100,
                 'Bind a declared monitoring member guest')
         member_profiles = _component_profiles(member.get('profiles'))
         require(set(member) == fields | ({'url'} if 'influxdb' in member_profiles else set())
                 and isinstance(member['guest'], str) and re.fullmatch('[a-z][a-z0-9_-]{0,62}', member['guest'])
                 and isinstance(member['guest_hostname'], str) and re.fullmatch('[a-z][a-z0-9-]{0,62}', member['guest_hostname'])
-                and member['hostname'] == member['psk_identity'] == cfg['site']['node']+'-'+str(member['vmid']),
+                and member['hostname'] == member['psk_identity'] == (member['host_id'] if physical_member
+                    else cfg['site']['node']+'-'+str(member['vmid']))
+                and (not physical_member or member_profiles <= {'linux', 'docker'}),
                 'Preserve each member identity and selected closed profiles')
         if 'influxdb' in member_profiles:
             require('influxdb_address' in selected and member['url'] == 'http://'+selected['influxdb_address']+':8086',
@@ -198,7 +213,7 @@ def validate_component(cfg):
 
 
 def validate(cfg):
-    if cfg.get('schema') == COMPONENT_SCHEMA:
+    if cfg.get('schema') in target.SCHEMAS:
         return validate_component(cfg)
     return validate_legacy(cfg)
 

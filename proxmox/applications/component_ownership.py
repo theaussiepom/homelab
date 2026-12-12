@@ -5,14 +5,15 @@ from pathlib import Path,PurePosixPath
 import component_generation
 import component_current
 import renovate
+import component_target as target
 from component_payload import AppPayload
 from private_io import read_json, require, sha
 from application_contract import adapter, runtime_files
 
 
 def identity(cfg, app):
-    return {'node': cfg['site']['node'], 'vmid': cfg['guest']['vmid'],
-        'hostname': cfg['guest']['hostname'], 'app': app['id'],
+    return {**target.member(cfg),
+        'hostname': target.target(cfg)['hostname'], 'app': app['id'],
         'runtime_id': app['identity']['runtime_id'],
         'project': app.get('project_name'), 'services': app['identity']['services'],
         'networks': app['identity']['networks'],

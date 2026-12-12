@@ -40,6 +40,36 @@ def fixture():
 
 
 class MonitoringTests(unittest.TestCase):
+    def test_physical_monitoring_uses_explicit_profiles_and_shared_credential_custody(self):
+        def physical_fixture():
+            resolver, exposures = fixture()
+            resolver.site['contexts']['lab']['paths'] = {'state_root': '/example/state'}
+            resolver.site['contexts']['fleet'] = {'paths': {'state_root': '/example/state'}}
+            resolver.guests['pi-router'] = {'context': 'fleet', 'physical': {'id': 'pi-router'},
+                'identity': {'host_id': 'pi-router', 'hostname': 'pi-router'}, 'rules': [],
+                'monitoring_profile': {'profile': 'linux'},
+                'provider_interfaces': [{'ipv4': '198.18.20.7/24', 'gateway': '198.18.20.1'}]}
+            return resolver, exposures
+        resolver, exposures = physical_fixture()
+        monitoring.bind(resolver, exposures)
+        selected = resolver.guests['pi-router']['monitoring']
+        self.assertEqual(selected['hostname'], 'pi-router')
+        self.assertEqual(selected['profiles'], ['linux'])
+        self.assertNotIn('vmid', resolver.guests['pi-router']['identity'])
+        for disabled, profile in [(('pi-router',), {'profile': 'linux'}), ((), None)]:
+            resolver, exposures = physical_fixture()
+            resolver.guests['pi-router']['monitoring_profile'] = profile
+            monitoring.bind(resolver, exposures, disabled=disabled)
+            self.assertNotIn('monitoring', resolver.guests['pi-router'])
+        for changed in ('database_profile', 'different_custody'):
+            resolver, exposures = physical_fixture()
+            if changed == 'database_profile':
+                resolver.library['monitoring_profiles']['linux']['profiles'].append('postgresql')
+            else:
+                resolver.site['contexts']['fleet']['paths']['state_root'] = '/example/other'
+            with self.assertRaisesRegex(ValueError, 'physical-monitoring-custody'):
+                monitoring.bind(resolver, exposures)
+
     def test_pbs_binding_is_central_and_requires_dedicated_file_and_tls_identity(self):
         resolver, exposures = fixture()
         app = resolver.apps['zabbix']

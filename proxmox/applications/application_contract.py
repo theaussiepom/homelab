@@ -6,6 +6,7 @@ maps supply persistent runtime names; no site allocation belongs in this table.
 import re
 
 ADAPTERS = {
+    'otbr': {'services': ('otbr',), 'networks': (), 'native': ()},
     'windfront': {'services': ('windfront',), 'networks': ('default',), 'native': ()},
     'renovate': {'services': ('renovate',), 'networks': ('default',), 'native': ()},
     'homeassistant': {'services': ('homeassistant',), 'networks': (), 'native': ()},

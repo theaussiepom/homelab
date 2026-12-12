@@ -26,26 +26,27 @@ SCALAR_SLOTS = tuple(sorted(slot for roles in SLOTS.values() for slot in roles.v
 PRIVATE_MAIN = "github.event.repository.private == true && github.event_name == 'push' && github.ref == 'refs/heads/main'"
 
 
-def secret_declarations(names=None):
+def secret_declarations(names=None, *, physical=False):
     """The leaf admits finite slots; actual guest calls declare selected aliases."""
     selected = (*SCALAR_SLOTS, 'PBS_API_TOKEN', 'PROXMOX_NFS_SSH_KEY') if names is None else names
     compiler.require(isinstance(selected, (tuple, list)) and
                      all(isinstance(name, str) and re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name)
                          for name in selected) and len(selected) == len(set(selected)),
                      'Use explicit named scalar workflow secrets')
-    return {**{name: {'required': True} for name in COMMON_SECRETS},
+    common = {'APPLICATION_SSH_KEY': True} if physical else COMMON_SECRETS
+    return {**{name: {'required': not (names is None and name == 'PROXMOX_APP_TOKEN')} for name in common},
             **{name: {'required': names is not None} for name in selected}}
 
 
-def secret_forwarding(names=None):
-    return {name: '${{ secrets.' + name + ' }}' for name in secret_declarations(names)}
+def secret_forwarding(names=None, *, physical=False):
+    return {name: '${{ secrets.' + name + ' }}' for name in secret_declarations(names, physical=physical)}
 
 
-def workflow_call(names=None, *, phase=False):
+def workflow_call(names=None, *, phase=False, physical=False):
     result = {'workflow_call': {'inputs': {
         name: ({'type': 'string', 'required': False, 'default': '[]'} if name == 'disabled'
                else {'type': 'string', 'required': True}) for name in INPUTS},
-        'secrets': secret_declarations(names)}}
+        'secrets': secret_declarations(names, physical=physical)}}
     if phase:
         result['workflow_call']['inputs'].update({name: {'type': 'string', 'required': True}
                                                   for name in ('guest', 'phase')})
@@ -95,7 +96,7 @@ def phase_recipe(*, check_actions=True):
     ]
     step_env = {
         7: {"GUEST", "PHASE", "DISABLED", "VAULT_ASSET_TOKEN"},
-        8: {"GUEST", "PHASE", "PROXMOX_NFS_SSH_KEY", *COMMON_SECRETS},
+        8: {"GUEST", "PHASE", "PROXMOX_NFS_SSH_KEY", "PHYSICAL_BOOTSTRAP_JSON", *COMMON_SECRETS},
         9: {"GUEST", "PHASE", "PBS_API_TOKEN", *(PREFIX + slot.upper() for slot in SCALAR_SLOTS)},
         10: {"GUEST", "PHASE", "OUTCOME"},
     }
@@ -122,6 +123,7 @@ def phase_recipe(*, check_actions=True):
                      and job['steps'][-1]['continue-on-error'] is True,
                      'Cleanup must run after failure without replacing the deployment outcome')
     allowed |= {"github.event.repository.private", "github.event_name", "github.ref", "github.workflow_ref", "job.status"}
+    allowed.add('vars.PHYSICAL_BOOTSTRAP_JSON')
     allowed |= {"steps." + step + ".outputs." + field for step in ("stack", "framework") for field in ("repository", "revision")}
     texts, pending = [], [job]
     while pending:
@@ -256,7 +258,8 @@ def models(stack, *, site_source, disabled=None):
     for name in graph.get('backup', {}).get('workflow_secrets', []):
         if name not in names:
             names.append(name)
-    deploy = {'name': 'Deployment', 'on': workflow_call(names), 'permissions': {'contents': 'read'},
+    deploy = {'name': 'Deployment', 'on': workflow_call(names,
+        physical=all(row.get('physical', False) for row in graph['guests'].values())), 'permissions': {'contents': 'read'},
               'jobs': {'selection': selection_job(recipe, graph)}}
     result = {'deploy.yml': deploy}
     if 'backup' in graph:
@@ -280,9 +283,9 @@ def models(stack, *, site_source, disabled=None):
         parent = {'name': guest_name, 'needs': metadata['needs'],
                   'if': PRIVATE_MAIN + " && !contains(fromJSON(inputs.disabled || '[]'), '" + owner + "')",
                   'uses': './.github/workflows/guest-' + guest + '.yml',
-                  'with': arguments(), 'secrets': secret_forwarding(metadata['workflow_secrets'])}
+                  'with': arguments(), 'secrets': secret_forwarding(metadata['workflow_secrets'], physical=metadata.get('physical', False))}
         deploy['jobs'][guest] = parent
-        workflow = {'name': guest_name, 'on': workflow_call(metadata['workflow_secrets']),
+        workflow = {'name': guest_name, 'on': workflow_call(metadata['workflow_secrets'], physical=metadata.get('physical', False)),
                     'permissions': {'contents': 'read'}, 'defaults': copy.deepcopy(defaults), 'jobs': {}}
         budget = recipe['timeout-minutes'] * len(metadata['phases'])
         compiler.require(budget <= MAX_JOB_MINUTES,
@@ -301,7 +304,8 @@ def models(stack, *, site_source, disabled=None):
                 'uses': action_source + 'guest-phase' + action_revision,
                 'timeout-minutes': recipe['timeout-minutes'],
                 'with': dict(guest=owner, phase=phase['id'], disabled='${{ inputs.disabled }}',
-                             **{name: '${{ secrets.' + name + ' }}' for name in COMMON_SECRETS}, **scoped)})
+                             **{name: '${{ secrets.' + name + ' }}' for name in
+                                (('APPLICATION_SSH_KEY',) if metadata.get('physical') else COMMON_SECRETS)}, **scoped)})
         job['steps'].append(recovery_step(owner, 'finish'))
         workflow['jobs']['deploy'] = job
         job['steps'].append({'name': 'Cleanup', 'if': 'always()', 'continue-on-error': True,

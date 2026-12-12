@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 
 import component_guest
+import component_target as target
 import component_payload
 import monitoring_inputs
 import discovery_scope
@@ -95,8 +96,9 @@ def prepare(packet_path, inputs, *, create):
 def binding(cfg, site):
     """Immutable common/source binding, excluding every selected-app payload."""
     hashes = inspect(cfg, site)
-    external = [cfg['paths']['ca_file']]
-    if 'monitoring' in cfg['app']:
+    external = ([cfg['paths']['known_hosts'], cfg['paths']['bootstrap_receipt']]
+                if target.physical(cfg) else [cfg['paths']['ca_file']])
+    if 'monitoring' in cfg['app'] and not target.physical(cfg):
         external += monitoring_inputs.source_files()
     runtime=read_json(Path(cfg['deployment']['runtime_file']),private=True)
     for app in runtime['applications'].values():
@@ -105,15 +107,15 @@ def binding(cfg, site):
             scope=app['settings']['provider'].get('discovery')
             if scope is not None:
                 external += discovery_scope.scope_source_files(scope)
-    if cfg['guest'].get('serial_device'):
+    if not target.physical(cfg) and cfg['guest'].get('serial_device'):
         external += [cfg['paths']['host_device_key'], cfg['paths']['host_known_hosts']]
-    if 'recording_mount' in cfg['guest']:
+    if 'recording_mount' in target.target(cfg):
         external += [cfg['paths']['host_nfs_key'], cfg['paths']['host_nfs_known_hosts']]
     if cfg['app'].get('backup', {}).get('job', {}).get('capture', {}).get('file_views') == 'zfs':
         external += [cfg['paths']['host_backup_key'], cfg['paths']['host_backup_known_hosts']]
     hashes.update({path: sha(path) for path in external})
     from deployment_inputs import source_hash
-    result = {'schema': component_payload.BINDING_SCHEMA, 'vmid': cfg['guest']['vmid'],
+    result = {'schema': component_payload.BINDING_SCHEMA, **target.binding(cfg),
         'site_sha256': sha(site), 'source_sha256': source_hash(),
         'input_identity': cfg['deployment']['input_identity'],
         'app_inputs_directory': str(Path(cfg['deployment']['input_directory'])/'applications'),

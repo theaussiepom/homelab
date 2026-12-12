@@ -44,6 +44,25 @@ def provider(root,value):
 
 
 class MonitoringComponentInputsTests(unittest.TestCase):
+    def test_physical_agent_reuses_create_once_psk_without_provider_credentials(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve(); root.chmod(0o700)
+            value = cfg(root, profiles=['linux', 'docker'])
+            value['schema'] = 'homelab-component-host-v1'
+            value['host'] = {'host_id': 'pi-router', 'hostname': 'pi-router'}
+            value.pop('site'); value.pop('guest')
+            with patch.object(owned, 'provider', side_effect=AssertionError('No PVE authority')):
+                first = builder.prepare(value, agent=True)
+                self.assertEqual(builder.prepare(value, agent=True), first)
+            record = json.loads((root/'monitoring-credentials/host-pi-router.json').read_text())
+            self.assertEqual(record['owner'], owned.identity(value))
+            self.assertEqual(json.loads(first['monitoring-agent.json'])['psk'], record['secrets']['psk'])
+            value['app']['monitoring']['profiles'].append('mysql')
+            with self.assertRaisesRegex(ValueError, 'Linux and Docker'):
+                builder.prepare(value, agent=True)
+            with self.assertRaises(ValueError):
+                owned.agent(root/'monitoring-credentials', {'host_id': 'pi-router', 'vmid': 1}, None)
+
     def test_absent_feature_and_unselected_peer_do_not_touch_provider_or_keys(self):
         with patch.object(owned,'provider')as admission,patch.object(owned,'credential')as credential:
             self.assertEqual(builder.prepare({'app':{}},agent=True),{})

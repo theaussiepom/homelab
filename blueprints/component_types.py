@@ -95,6 +95,9 @@ def template(value):
 
 
 def context(value):
+    if isinstance(value, dict) and value.get('backend') == 'raspberry-pi':
+        from component_physical import context as physical_context
+        return physical_context(value)
     closed(value, ('backend', 'node', 'api_endpoint', 'trust', 'credentials', 'paths',
                    'protected_guests', 'ssh_public_keys', 'dns_servers'), ('capabilities', 'timezone', 'runtime_dns_servers'))
     require(value['backend'] == 'proxmox-lxc')
@@ -135,14 +138,19 @@ def timezone(value):
 
 def device(value):
     """A physical serial declaration; placement/capability references are separate."""
-    closed(value,('type','context','path','capability'))
-    require(value['type']=='serial' and identifier(value['context']) and identifier(value['capability']),
+    closed(value,('type','context','path'), ('capability', 'host'))
+    require(value['type']=='serial' and identifier(value['context'])
+            and len({'capability', 'host'} & set(value)) == 1
+            and identifier(value.get('host', value.get('capability'))),
             'component.device')
     path(value['path'])
     require(value['path'].startswith('/dev/serial/by-id/'),'component.device')
 
 
 def network(value):
+    if isinstance(value, dict) and 'parent' in value:
+        from component_physical import network as physical_network
+        return physical_network(value)
     closed(value, ('context', 'cidr', 'bridge', 'vlan'), ('gateway',))
     require(identifier(value['context']))
     text(value['bridge'])
@@ -365,12 +373,13 @@ def allocation(value):
 
 
 def app(value):
-    closed(value, ('profile', 'guest', 'lifecycle', 'interfaces'),
-           ('display_name', 'identity', 'storage', 'properties', 'software', 'runtime',
+    closed(value, ('profile', 'lifecycle', 'interfaces'),
+           ('guest', 'host', 'display_name', 'identity', 'storage', 'properties', 'software', 'runtime',
             'authentication', 'forward_auth', 'retained_proxy_registrations', 'retained_oidc_registration', 'devices', 'origin',
             'secrets', 'resources', 'runtime_dns'))
     require(value.get('runtime_dns', 'context') in ('context', 'host'))
-    require(identifier(value['profile']) and identifier(value['guest'])
+    require(len({'guest', 'host'} & set(value)) == 1
+            and identifier(value['profile']) and identifier(value.get('host', value.get('guest')))
             and value['lifecycle'] in ('fresh', 'retained'))
     if 'display_name' in value:
         text(value['display_name'])

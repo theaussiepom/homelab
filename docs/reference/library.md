@@ -7,6 +7,7 @@ A library is a versioned set of reusable definitions. Its root is `stack.json`; 
 | <a id="library-schema"></a>`schema` | Required string | `homelab-components-v1` |
 | <a id="library-kind"></a>`kind` | Required string | `library` |
 | <a id="library-guest-templates"></a>`guest_templates` | Required named map | Complete default resources/startup/security and optional selections |
+| <a id="library-host-templates"></a>`host_templates` | Optional named map, {} | [Physical platform and resource templates](physical-hosts.md#host-template) |
 | <a id="library-app-profiles"></a>`app_profiles` | Required named map | Adapter capability contracts |
 | <a id="library-software"></a>`software` | Optional named map, {} | Packages, image roles and repositories |
 | <a id="library-runtime-profiles"></a>`runtime_profiles` | Optional named map, {} | Limits/security and native memory reservations |
@@ -28,7 +29,7 @@ A guest template requires complete [guest default objects](guests.md) for `resou
 
 An app profile requires `adapter`, `display_name` and `interfaces`. The optional maps `listeners`, `endpoints`, `storage`, `connections`, `health`, `properties`, `devices` and `secrets` each default to {}. The optional `software/runtime` lists contain unique IDs and default to []. Optional `authentication` selects an authentication-profile ID, and optional `monitoring` has the form `{profile: monitoring_profile_id}`.
 
-Select one of the [18 registered adapters](support.md). The display name must be nonempty text of at most 4096 characters. [Supporting types](supporting-types.md) describes every nested profile field, and [Application properties](app-properties.md) lists the properties each adapter accepts. Profiles may provide partial property defaults, but the result after merging app overrides must be complete.
+Select one of the [registered adapters](support.md). The display name must be nonempty text of at most 4096 characters. [Supporting types](supporting-types.md) describes every nested profile field, and [Application properties](app-properties.md) lists the properties each adapter accepts. Profiles may provide partial property defaults, but the result after merging app overrides must be complete.
 
 An app profile may also declare the [backup coverage object](backup.md#application-recovery-declarations). It classifies every storage role as included or excluded and can list native configuration paths. These declarations reuse guest storage bindings rather than repeating their allocations. Every app profile selected on an explicitly [enrolled guest](backup.md#backup-guest) must supply this coverage, with the required root backup selection. Root presence alone neither enrolls nor protects a guest.
 

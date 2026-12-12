@@ -13,6 +13,14 @@ def provider_config(plan, guest_id):
     require(guest_id in plan.resolved['guests'], 'component.reference')
     guest = plan.resolved['guests'][guest_id]
     context = plan.resolved['contexts'][guest['context']]
+    if 'physical' in guest:
+        return {'host': {'host_id': guest_id, 'hostname': guest['identity']['hostname'],
+            'ethernet_mac': guest['ethernet_mac'], 'platform': copy.deepcopy(guest['physical']['platform']),
+            'ssh_user': guest['physical']['ssh_user'], 'cpu': guest['resources']['cpu_cores'],
+            'memory_mib': guest['resources']['memory_mib'], 'timezone': guest['timezone'],
+            'dns_servers': copy.deepcopy(guest['dns_servers']),
+            'interfaces': copy.deepcopy(guest['provider_interfaces']),
+            'root_paths': copy.deepcopy(guest['root_paths']), 'rules': copy.deepcopy(guest['rules'])}}
     selected = {'vmid': guest['identity']['vmid'], 'hostname': guest['identity']['hostname'],
         'cpu': guest['resources']['cpu_cores'], 'memory_mib': guest['resources']['memory_mib'],
         'root_gib': guest['resources']['root_gib'],

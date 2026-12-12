@@ -1,6 +1,10 @@
 # App instances
 
-An app is one `apps.<id>` value in a [site](site.md). It chooses a library profile, places that instance on one guest and binds the profile's named roles. An inline value and a complete `kind: app` [typed source](sources.md) have the same meaning. A profile's available roles and defaults belong to its selected library; this page defines the framework's instance grammar.
+An app is one `apps.<id>` value in a [site](site.md). It chooses a library profile,
+places that instance on one guest or supported [physical host](physical-hosts.md)
+and binds the profile's named roles. An inline value and a complete `kind: app`
+[typed source](sources.md) have the same meaning. A profile's available roles
+and defaults belong to its selected library; this page defines the instance grammar.
 
 ## Instance fields
 
@@ -9,7 +13,8 @@ Use only the fields listed below. IDs and scalar values follow the [shared rules
 | Path under `apps.<id>` | Presence / type | Meaning and resolution |
 | --- | --- | --- |
 | <a id="app-profile"></a>`profile` | Required ID | Existing library [app profile](library.md#app-profile) |
-| <a id="app-guest"></a>`guest` | Required ID | Existing [site guest](guests.md); names and paths must not conflict, and capacity must suffice |
+| <a id="app-guest"></a>`guest` | Required unless `host` selected | Existing [site guest](guests.md); names and paths must not conflict, and capacity must suffice |
+| <a id="app-host"></a>`host` | Required unless `guest` selected | Existing [physical host](physical-hosts.md); exactly one placement field is permitted |
 | <a id="app-lifecycle"></a>`lifecycle` | Required `fresh` or `retained` | [Creation/continuation policy](lifecycle.md), constrained by adapter support |
 | <a id="app-interfaces"></a>`interfaces` | Required named map | Assign values to profile roles; supply every required role using one of the [accepted forms](#interface-roles) |
 | <a id="app-display-name"></a>`display_name` | Optional nonempty text ≤4096, no NUL | Omission uses profile display name; cosmetic |
