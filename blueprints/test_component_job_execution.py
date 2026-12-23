@@ -89,6 +89,9 @@ class ComponentJobExecutionTests(unittest.TestCase):
             elif name == 'PBS_API_TOKEN':
                 self.assertEqual(expression, "${{ inputs.phase == 'pbs-agent' && inputs.PBS_API_TOKEN || '' }}")
                 result[name] = selected['PBS_API_TOKEN'] if selected['phase'] == 'pbs-agent' else ''
+            elif name == 'PHYSICAL_BOOTSTRAP_JSON':
+                self.assertEqual(expression, '${{ vars.PHYSICAL_BOOTSTRAP_JSON }}')
+                result[name] = ''  # These existing Proxmox fixtures have no Pi receipt.
             else:
                 match = re.fullmatch(r'\$\{\{ inputs\.([A-Za-z_][A-Za-z_0-9]*) \}\}', expression)
                 self.assertIsNotNone(match, expression)

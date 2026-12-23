@@ -113,7 +113,8 @@ def validate(value, work, snapshot):
     else:
         require(owner_path.name == 'complete.json' and component_success(owner, owner_path.parent),
                 'Rollback requires genuine prior deployment ownership')
-    require(str(owner['binding']['vmid']) == work.name,
+    from component_target import identifier
+    require(str(identifier(owner['binding'])[1]) == work.name,
             'Current-state owner must belong to this guest')
     proof_path, proof = read_reference(value['verification'], work, snapshot)
     shape(proof, {'schema', 'status', 'kind', 'owner_sha256', 'state_sha256',

@@ -633,6 +633,29 @@ def _windfront(app, guest):
     return {'windfront': service}
 
 
+def _otbr(app, guest):
+    import otbr_runtime
+    selected = otbr_runtime.settings(app['settings'])
+    require(set(app['storage_paths']) == {'data'}, 'Select only persistent Thread state')
+    data = app['storage_paths']['data']
+    require(data['target'] == '/data' and data['kind'] == 'directory' and not data['read_only'],
+            'Preserve the Thread data directory')
+    service = _service(app, 'otbr', guest)
+    require(service.get('cap_add') == ['NET_ADMIN'] and not service.get('cap_drop')
+            and not service.get('user') and not service.get('read_only'),
+            'Use the official OTBR runtime capabilities')
+    radio = 'spinel+hdlc+uart:///dev/ttyACM0?uart-baudrate=' + str(selected['baudrate'])
+    if selected['flow_control']:
+        radio += '&uart-flow-control'
+    service.update(network_mode='host', devices=[selected['serial_device'] + ':/dev/ttyACM0:rwm',
+        '/dev/net/tun:/dev/net/tun:rwm'], volumes=[{'type': 'bind', 'source': data['source'],
+        'target': '/data', 'bind': {'create_host_path': False}}])
+    service['environment'].update(OT_RCP_DEVICE=radio, OT_INFRA_IF=selected['infrastructure_interface'],
+        OT_THREAD_IF=selected['thread_interface'], OT_LOG_LEVEL=str(selected['log_level']),
+        OT_REST_LISTEN_ADDR=selected['rest_address'], OT_REST_LISTEN_PORT=str(selected['rest_port']))
+    return {'otbr': service}
+
+
 def _zigbee2mqtt(app, guest):
     require(app['lifecycle'] == 'retained', 'Fresh Zigbee commissioning is not implemented')
     selected = zigbee_runtime.validate(app['settings'])
@@ -837,7 +860,7 @@ def _renovate(app, guest):
     return {'renovate': service}
 
 
-HANDLERS = {'renovate': _renovate, 'unbound': _unbound, 'pihole': _pihole, 'music_assistant': _music_assistant, 'scrypted': _scrypted, 'homeassistant': _homeassistant, 'mqtt': _mqtt, 'authentik': _authentik, 'cloudbeaver': _cloudbeaver, 'mqtt_explorer': _mqtt_explorer, 'zabbix': _zabbix, 'node_red': _node_red, 'winet': _winet, 'zigbee2mqtt': _zigbee2mqtt,
+HANDLERS = {'otbr': _otbr, 'renovate': _renovate, 'unbound': _unbound, 'pihole': _pihole, 'music_assistant': _music_assistant, 'scrypted': _scrypted, 'homeassistant': _homeassistant, 'mqtt': _mqtt, 'authentik': _authentik, 'cloudbeaver': _cloudbeaver, 'mqtt_explorer': _mqtt_explorer, 'zabbix': _zabbix, 'node_red': _node_red, 'winet': _winet, 'zigbee2mqtt': _zigbee2mqtt,
             'bitwarden': _bitwarden, 'pegaprox': _pegaprox, 'traefik': _traefik, 'windfront': _windfront}
 
 

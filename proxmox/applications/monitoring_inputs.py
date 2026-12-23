@@ -9,6 +9,7 @@ import os
 import re
 import secrets
 import stat
+import component_target as target
 from pathlib import Path
 
 from private_io import encoded, private_directory, read_json, regular, require, write_new
@@ -18,6 +19,8 @@ TOKEN_ID = 'homelab-zabbix@pve!monitoring'
 
 
 def identity(cfg):
+    if target.physical(cfg):
+        return {'host_id': target.key(cfg), 'hostname': cfg['host']['hostname']}
     return {'node': cfg['site']['node'], 'vmid': cfg['guest']['vmid'],
             'hostname': cfg['guest']['hostname']}
 
@@ -57,6 +60,11 @@ def _credential(path, owner, fields):
 
 
 def agent(root, member, node):
+    if 'host_id' in member:
+        require('vmid' not in member and re.fullmatch('[a-z][a-z0-9-]{0,62}', member['host_id']),
+                'Use a physical monitoring host identity')
+        owner = {'host_id': member['host_id'], 'hostname': member['guest_hostname']}
+        return credential(root, 'host-' + member['host_id'] + '.json', owner, ['psk'])['psk']
     owner = {'node': node, 'vmid': member['vmid'], 'hostname': member['guest_hostname']}
     return credential(root, 'guest-' + str(member['vmid']) + '.json', owner, ['psk'])['psk']
 

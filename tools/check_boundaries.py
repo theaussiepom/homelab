@@ -115,6 +115,9 @@ def concrete_network(value):
     try:network=ipaddress.ip_network(value,strict=False)
     except ValueError:return False
     address=network.network_address
+    # The complete IPv6 link-local range is a protocol constant for discovery;
+    # an individual link-local host/subnet is still a concrete allocation.
+    if network == ipaddress.ip_network('fe80::/10'):return False
     examples=map(ipaddress.ip_network,('192.0.2.0/24','198.51.100.0/24','203.0.113.0/24','198.18.0.0/15','2001:db8::/32'))
     if any(network.version==example.version and network.subnet_of(example) for example in examples):return False
     return network.prefixlen>0 and address.is_private and not (address.is_multicast or address.is_loopback or address.is_unspecified)
@@ -186,6 +189,10 @@ def stack_allocations(root, files=None):
                 mac=nic['mac']
                 if not isinstance(mac,str) or not mac.lower().startswith('02:00:00:'):
                     findings.append((name,1,'concrete-site-allocation'))
+        for host in site.get('hosts',{}).values():
+            allocated.extend(row['address'] for row in host['interfaces'].values())
+            if not host['ethernet_mac'].startswith('02:00:00:'):
+                findings.append((name,1,'concrete-site-allocation'))
         if any(concrete_network(value) for value in allocated):findings.append((name,1,'concrete-site-allocation'))
         if any(not _example_host(value) for value in site['domains'].values()) or any(
                 not _example_host(row['hostname']) for row in site['host_aliases'].values()):

@@ -14,6 +14,7 @@ import component_current as current
 import component_generation as generation
 import component_guest
 import component_inputs
+import component_target as target
 from component_payload import AppPayload, _directory, MANIFEST
 from custody_records import no_markers
 from deployment_state import DeploymentAttempt, bootstrap_closed, custody_paths
@@ -32,10 +33,10 @@ def epoch(path):
     return tuple(map(int, path.name.removeprefix('ordinary-').split('-')))
 
 
-def input_directory(binding, parent, vmid):
+def input_directory(binding, parent, target_id):
     generation.component_binding(binding)
     directory = Path(binding['app_inputs_directory']).parent
-    require(binding['vmid'] == vmid and directory.parent == parent
+    require(target.identifier(binding)[1] == target_id and directory.parent == parent
             and directory.name == binding['input_identity']
             and binding['app_inputs_directory'] == str(directory/'applications'),
             'Cleanup inputs must belong to this guest and generation')
@@ -108,7 +109,7 @@ def retire(work, operation, parent, protected, canonical, record, binding):
         require(isinstance(selected, dict) and set(selected) == {'operation', 'input', 'files', 'inputs'}
                 and selected['operation'] == operation.name, 'Preserve unexpected cleanup retirement')
     else:
-        directory = input_directory(binding, parent, canonical['binding']['vmid'])
+        directory = input_directory(binding, parent, target.identifier(canonical['binding'])[1])
         inputs = {}
         if directory not in protected:
             with _directory(directory):
@@ -165,7 +166,7 @@ def retire(work, operation, parent, protected, canonical, record, binding):
 
 
 def locked(cfg, outcome):
-    root = Path(cfg['paths']['state_root']); work = root/str(cfg['guest']['vmid'])
+    root = Path(cfg['paths']['state_root']); work = root/str(target.key(cfg))
     parent = Path(cfg['deployment']['input_directory']).parent
     attempt = DeploymentAttempt(cfg, None, cfg['deployment']['phases'])
     attempt._select_run()
@@ -187,11 +188,11 @@ def locked(cfg, outcome):
     if attempt.receipt.exists() or attempt.receipt.is_symlink():
         # Inspect the current configuration, not potentially rejected new inputs.
         value = read_json(attempt.receipt, private=True)
-        directory = input_directory(value['binding'], parent, attempt.vmid)
+        directory = input_directory(value['binding'], parent, attempt.target_id)
         with _directory(directory):
             current_cfg = read_json(directory/'site.json', private=True)
         canonical = generation.previous(SimpleNamespace(work=work, receipt=attempt.receipt,
-            vmid=attempt.vmid, cfg=current_cfg))[0]
+            target_id=attempt.target_id, cfg=current_cfg))[0]
     operations = sorted((path for path in work.iterdir() if re.fullmatch(OPERATION, path.name)), key=epoch)
     # Keep every historical input generation while recovery or a reviewed
     # checkpoint owns references between them. Bulk cleanup remains independent
@@ -199,9 +200,9 @@ def locked(cfg, outcome):
     preserve_history = recovery_history(work, operations)
     protected = {Path(cfg['deployment']['input_directory'])}
     if canonical is not None:
-        protected.add(input_directory(canonical['binding'], parent, attempt.vmid))
+        protected.add(input_directory(canonical['binding'], parent, attempt.target_id))
     if hold is not None:
-        protected.add(input_directory(hold['binding'], parent, attempt.vmid))
+        protected.add(input_directory(hold['binding'], parent, attempt.target_id))
     candidates = []
     for operation in operations:
         with _directory(operation):
@@ -230,7 +231,7 @@ def locked(cfg, outcome):
                     preserve_history = True
                     candidates.clear()
                     continue
-                protected.add(input_directory(record['binding'], parent, attempt.vmid))
+                protected.add(input_directory(record['binding'], parent, attempt.target_id))
             continue
         if unversioned(marker):
             # Unversioned history has no supported input-reference contract.
@@ -243,7 +244,7 @@ def locked(cfg, outcome):
             preserve_history = True
             candidates.clear()
             continue
-        directory = input_directory(marker['binding'], parent, attempt.vmid)
+        directory = input_directory(marker['binding'], parent, attempt.target_id)
         require(marker['operation'] == str(operation) and marker['workflow'] == attempt.workflow
                 and type(marker['run_number']) is int and marker['run_number'] > 0,
                 'Preserve foreign ordinary operation ownership')
@@ -278,7 +279,7 @@ def locked(cfg, outcome):
             candidates.append((operation, record, marker['binding']))
         else:
             protected.add(directory)
-    pending_inputs = [input_directory(binding, parent, attempt.vmid) if binding is not None else
+    pending_inputs = [input_directory(binding, parent, attempt.target_id) if binding is not None else
                       parent/read_json(operation/RETIRING, private=True)['input']
                       for operation, _, binding in candidates]
     for index, (operation, record, binding) in enumerate(candidates):
@@ -292,7 +293,7 @@ def run(packet, outcome, *, inputs=Path('/var/lib/homelab-inputs/ordinary')):
         return {'status': 'no_packet'}
     cfg, _ = component_guest.packet(read_json(packet, private=True), inputs)
     bootstrap_closed()
-    root = Path(cfg['paths']['state_root']); work = root/str(cfg['guest']['vmid'])
+    root = Path(cfg['paths']['state_root']); work = root/str(target.key(cfg))
     if not work.exists() and not work.is_symlink():
         return {'status': 'no_attempt'}
     with ExitStack() as opened:

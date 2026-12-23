@@ -1,6 +1,10 @@
 # Supported scope
 
-The application platform supports Debian 13 LXC containers on Proxmox. This does not establish support for VM guests, arbitrary physical machines or all hardware. Host bootstrap, ISO installation and network recovery are separate subsystems.
+The application platform supports Debian 13 LXC containers on Proxmox and the
+qualified [physical Raspberry Pi 4 contract](physical-hosts.md). The physical
+backend currently permits OTBR and Unbound placement. This does not establish
+support for VM guests, arbitrary physical machines or all hardware. Host
+bootstrap, ISO installation and network recovery are separate subsystems.
 
 ## First installation and later deployments
 
@@ -15,6 +19,7 @@ This table describes the framework adapters. It does not establish that every li
 | Adapter | Execution | Fresh behavior / important limits |
 | --- | --- | --- |
 | unbound | Compose | Fresh apps use packaged configuration without empty storage bindings; retained apps use explicit configuration. Multiple instances require distinct published loopback sockets. |
+| otbr | Compose host network, physical Pi only | Requires restored Thread state, an exact serial RCP and IPv6 infrastructure link. No commissioning, dataset replacement or radio firmware update. |
 | pihole | Compose host network | Supports the fresh and later-update helper procedure with a declared upstream and storage. Its supporting DNS files use fixed paths, limiting it to one instance per guest. |
 | homeassistant | Compose | Supports creating a new directory. The retained custom mDNS/startup configuration requires its existing capability and files. |
 | node_red | Compose host network | Supports a new directory for fresh installation. Retained apps must preserve the exact OIDC, settings and health wrapper and process identity. |

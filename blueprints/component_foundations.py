@@ -12,7 +12,7 @@ import component_types as types
 
 OWNED = {'renovate', 'homeassistant', 'unbound', 'pihole', 'authentik', 'traefik', 'mqtt',
          'mqtt_explorer', 'zabbix', 'music_assistant', 'postgresql', 'mariadb',
-         'influxdb', 'zigbee2mqtt', 'scrypted', 'windfront'}
+         'influxdb', 'zigbee2mqtt', 'scrypted', 'windfront', 'otbr'}
 
 
 def _line(value, maximum=4096, *, empty=False):
@@ -45,7 +45,17 @@ def _database(value):
 def validate(adapter, value, *, partial=False):
     """Component unit boundary; references and required runtime bindings follow."""
     require(adapter in OWNED, 'component.adapter')
-    if adapter == 'windfront':
+    if adapter == 'otbr':
+        keys = ('baudrate', 'flow_control', 'log_level')
+        closed(value, () if partial else keys, keys if partial else ())
+        if 'baudrate' in value:
+            require(value['baudrate'] in (115200, 230400, 460800, 921600, 1000000)
+                    and type(value['baudrate']) is int, 'component.otbr-baudrate')
+        if 'flow_control' in value:
+            require(type(value['flow_control']) is bool, 'component.otbr-flow-control')
+        if 'log_level' in value:
+            types.integer(value['log_level'], 0, 7)
+    elif adapter == 'windfront':
         import windfront
         try:
             windfront.properties(value, partial=partial)
@@ -241,6 +251,24 @@ def bind(resolver):
             adapter, props = app['adapter'], app['properties']
             validate(adapter, props)
             values = {}
+            if adapter == 'otbr':
+                selected = resolver.guests[app['guest']]
+                require('physical' in selected and set(app.get('devices', {})) == {'radio'}
+                        and set(app['interfaces']) == {'infrastructure_interface', 'control_interface'}, 'component.otbr-placement')
+                infra = app['interfaces']['infrastructure_interface']['interface']
+                nic = next(row for row in selected['provider_interfaces']
+                           if row['name'] == selected['interfaces'][infra]['name'])
+                require(nic['ipv6_mode'] == 'auto' and 'gateway' not in nic,
+                        'component.otbr-infrastructure')
+                listener = app['listeners'].get('rest_listener')
+                require(len(app['listeners']) == 1 and listener is not None
+                        and listener['namespace'] == 'host' and listener['protocol'] == 'tcp'
+                        and listener['bind'] == 'interface' and listener['port'] == 8081
+                        and listener['interface'] == 'control_interface', 'component.otbr-rest')
+                radio = resolver.site['devices'][app['devices']['radio']]
+                values = {**copy.deepcopy(props), 'serial_device': radio['path'],
+                    'infrastructure_interface': nic['name'], 'thread_interface': 'wpan0',
+                    'rest_address': app['role_addresses']['control_interface'], 'rest_port': listener['port']}
             if adapter == 'windfront':
                 import windfront
                 try:

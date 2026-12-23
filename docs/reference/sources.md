@@ -32,6 +32,8 @@ This example still requires compatible profile roles and policy in the surroundi
 | Owning map | Required leaf kind |
 | --- | --- |
 | Site `guests`, `apps`, `connections`, `exposures` | `guest`, `app`, `connection`, `exposure` respectively |
+| Site `hosts` | [`host`](physical-hosts.md) |
+| Library `host_templates` | [`host-template`](physical-hosts.md#host-template) |
 | Library `guest_templates`, `app_profiles` | `guest-template`, `app-profile` |
 | Library `software`, `runtime_profiles`, `health_profiles` | `software`, `runtime-profile`, `health-profile` |
 | Library `authentication_profiles`, `monitoring_profiles`, `bundles` | `authentication-profile`, `monitoring-profile`, `bundle` |

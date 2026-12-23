@@ -7,6 +7,7 @@ from pathlib import Path
 import component_ansible
 import component_control
 import component_ssh
+import component_target as target
 from component_payload import AppPayload
 from private_io import digest, encoded, private_directory, read_json, regular, require, write, sha
 
@@ -76,11 +77,18 @@ def descriptor(owner, cfg):
         source(SOURCE/'ingress_routing.py', '/opt/homelab-app/ingress-routing.py', mode=0o700)
         files['/opt/homelab-app/frontend-routing.json'] = None
         files['/etc/systemd/system/homelab-frontend-routing.service'] = None
+    if target.physical(cfg):
+        import physical_network
+        network = physical_network.render(cfg, read_json(directory/'component-runtime.json', private=True))
+        for row in physical_network.controls(network):
+            files[row['path']] = None
+            expected[row['path']] = digest(row['content'].encode())
+            metadata[row['path']] = {'uid': 0, 'gid': 0, 'mode': int(row['mode'], 8)}
     result = {'files': files, 'expected': expected, 'metadata': metadata, 'packages': cfg['app'].get('packages', []),
             'images': images, 'units': sorted(units), 'health': health, 'native_files': native_files,
             'projects': [{'argv': list(argv), 'services': list(dict.fromkeys(services))}
                          for argv, services in projects.items()]}
-    if cfg['ssh_public_keys']:
+    if cfg.get('ssh_public_keys'):
         files[component_ssh.ROOT_KEYS] = None
         metadata[component_ssh.ROOT_KEYS] = {'uid': 0, 'gid': 0}
         result['root_ssh_keys'] = cfg['ssh_public_keys'].copy()
@@ -145,7 +153,13 @@ def execute(cfg, operation, selection, *, mode, captured=None, allowed=None):
     require(mode in ('capture', 'restore', 'verify'), 'Select one fixed managed-control operation')
     if mode != 'capture':
         verify_inventory(selection, captured)
-    proxmox_guest.guest_trust(cfg, Path(cfg['paths']['state_root'])/str(cfg['guest']['vmid']), persist=False)
+    if target.physical(cfg):
+        import physical_host
+        work = Path(cfg['paths']['state_root'])/str(target.key(cfg))
+        require(physical_host.observe(cfg) == physical_host.backend(work, target.member(cfg))[1],
+                'Preserve commissioned physical identity during control recovery')
+    else:
+        proxmox_guest.guest_trust(cfg, Path(cfg['paths']['state_root'])/str(cfg['guest']['vmid']), persist=False)
     from component_recovery import attempt_directory
     folder = attempt_directory(operation, 'controls-'+mode)
     request = {'mode': 'capture' if mode == 'capture' else 'verify',
@@ -170,7 +184,8 @@ def execute(cfg, operation, selection, *, mode, captured=None, allowed=None):
             restore['metadata'] = {component_ssh.ROOT_KEYS: metadata}
     write(folder/'variables.json', variables)
     write(folder/'inventory.json', {'application': {'hosts': {cfg['app']['hostname']: {
-        'ansible_host': cfg['app']['address'], 'ansible_user': 'root'}}}})
+        'ansible_host': cfg['app']['address'],
+        'ansible_user': cfg['host']['ssh_user'] if target.physical(cfg) else 'root'}}}})
     args = ['ansible-playbook', '-i', str(folder/'inventory.json'), '--private-key',
             cfg['paths']['private_key'], str(SOURCE/'ansible/component-rollback.yml'),
             '--extra-vars', '@'+str(folder/'variables.json')]

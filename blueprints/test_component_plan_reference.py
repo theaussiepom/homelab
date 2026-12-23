@@ -13,9 +13,9 @@ from test_component_plan import library, site
 def resolver(*, guests=True, apps=False):
     r = object.__new__(plan.Resolver)
     r.library, r.site = library(), site()
-    for key in ('software', 'runtime_profiles', 'health_profiles', 'monitoring_profiles', 'backup_profiles', 'assets'):
+    for key in ('host_templates', 'software', 'runtime_profiles', 'health_profiles', 'monitoring_profiles', 'backup_profiles', 'assets'):
         r.library.setdefault(key, {})
-    for key in ('devices', 'evidence', 'images', 'domains', 'exposures', 'accounts', 'address_groups'):
+    for key in ('hosts', 'devices', 'evidence', 'images', 'domains', 'exposures', 'accounts', 'address_groups'):
         r.site.setdefault(key, {})
     r.policy = {kind: {} for kind in plan.sources.POLICIES}
     r.library['policies'] = copy.deepcopy(r.policy); r.site['policies'] = copy.deepcopy(r.policy)

@@ -1,5 +1,10 @@
 # Contexts
 
+The Proxmox fields below apply to `backend: proxmox-lxc`. For
+`backend: raspberry-pi`, use the separate closed [physical context](physical-hosts.md#physical-context)
+contract. It binds SSH and commissioning evidence without a PVE token or guest
+resource. Fields from the two variants cannot be combined.
+
 A context selects a Proxmox LXC provider and the trust, credentials and paths its controller needs. Declare it at `contexts.<id>` in your site; it cannot be a separate typed source file. The table paths below are relative to that value. Use only the listed fields, supply every required value and do not substitute null or an empty map for a required object. See [shared types](supporting-types.md#scalar-and-path-types) for scalar rules and [secret sources](identity-and-secrets.md#secret-sources) for credential references.
 
 | Field | Type / requirement | Constraint or default |

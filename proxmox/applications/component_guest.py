@@ -6,6 +6,7 @@ import re
 from urllib.parse import urlsplit
 
 import network_endpoints
+import component_target as target
 from application_contract import ADAPTERS,ordered_services
 from private_io import require
 
@@ -66,6 +67,9 @@ def phases(cfg):
 
 
 def validate(cfg):
+    if target.physical(cfg):
+        from physical_host import validate as physical_validate
+        return physical_validate(cfg)
     require(isinstance(cfg, dict) and cfg.get('schema') == CONFIG_SCHEMA
             and {'schema', 'site', 'guest', 'ssh_public_keys', 'paths', 'deployment', 'app'} <= set(cfg)
             <= {'schema', 'site', 'guest', 'ssh_public_keys', 'paths', 'deployment', 'app', 'routes'},
@@ -124,7 +128,7 @@ def validate(cfg):
 
 def packet(value, inputs):
     require(isinstance(value, dict) and set(value) == {'schema', 'guest', 'enabled', 'identity', 'files'}
-            and value['schema'] == PACKET_SCHEMA and value['enabled'] is True
+            and value['schema'] in (PACKET_SCHEMA, 'homelab-component-host-deployment-v1') and value['enabled'] is True
             and identifier(value['guest']) and re.fullmatch('[0-9a-f]{64}', value['identity'])
             and isinstance(value['files'], dict) and all(isinstance(name, str) and
                 re.fullmatch('[a-z][a-z0-9_.-]{0,127}', name) and isinstance(raw, str)
@@ -132,6 +136,8 @@ def packet(value, inputs):
     require({'site.json', 'component-runtime.json'} <= set(value['files']), 'Include actual component engine inputs')
     cfg = json.loads(value['files']['site.json'])
     validate(cfg)
+    require(target.physical(cfg) == (value['schema'] == 'homelab-component-host-deployment-v1'),
+            'Keep the packet and target backend consistent')
     directory = Path(inputs)/value['guest']/value['identity']
     require(cfg['deployment']['input_identity'] == value['identity'] and
             cfg['deployment']['input_directory'] == str(directory), 'Bind immutable component input location')
@@ -150,7 +156,7 @@ def packet(value, inputs):
         for storage in app.get('storage_paths',{}).values():
             if app['lifecycle']=='fresh' and 'initialize' in storage:
                 root=storage.get('volume_root')
-                require(root in {volume['path'] for volume in cfg['guest'].get('volumes',{}).values()}
+                require(root in {volume['path'] for volume in target.target(cfg).get('volumes',{}).values()}
                         and path(root) in path(storage['source']).parents,
                         'Bind fresh initialization beneath its actual provider volume')
         if 'services' in row:
@@ -161,7 +167,7 @@ def packet(value, inputs):
                     'Bind actual runtime services and file identity')
     scrypted = [app for app in runtime['applications'].values() if app['adapter'] == 'scrypted']
     if scrypted:
-        mount = cfg['guest'].get('recording_mount')
+        mount = target.target(cfg).get('recording_mount')
         require(len(scrypted) == 1 and isinstance(mount, dict)
                 and scrypted[0]['storage_paths']['recordings']['source'] == mount['path']
                 and scrypted[0]['settings']['recording_mount'] == {

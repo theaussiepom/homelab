@@ -60,7 +60,7 @@ def rule(direction, source, destination, port):
             'proto': 'tcp', 'port': str(port), 'comment': 'Blueprint Zabbix monitoring'}
 
 
-def bind(resolver, exposures):
+def bind(resolver, exposures, *, disabled=()):
     """Expand the selected monitoring edges without changing transport roles."""
     selected = server(resolver)
     if selected is None:
@@ -83,6 +83,9 @@ def bind(resolver, exposures):
     members = []
     for guest_id, guest in resolver.guests.items():
         with at('guests', guest_id, 'monitoring'):
+            physical = 'physical' in guest
+            if physical and guest_id in disabled:
+                continue
             references = [guest.get('monitoring_profile')]
             references += [resolver.library['app_profiles'][app['profile']].get('monitoring')
                            for app in resolver.apps.values() if app['guest'] == guest_id]
@@ -96,15 +99,21 @@ def bind(resolver, exposures):
                 for value in resolver.library['monitoring_profiles'][key]['profiles']:
                     if value not in profiles:
                         profiles.append(value)
+            if physical and not profiles:
+                continue
             require('linux' in profiles, 'component.monitoring-profile')
             context = resolver.site['contexts'][guest['context']]
-            hostname = context['node'] + '-' + str(guest['identity']['vmid'])
+            if physical:
+                require(set(profiles) <= {'linux', 'docker'} and
+                    context['paths']['state_root'] == resolver.site['contexts'][owning_guest['context']]['paths']['state_root'],
+                    'component.physical-monitoring-custody')
+            hostname = guest_id if physical else context['node'] + '-' + str(guest['identity']['vmid'])
             guest['monitoring'] = {'hostname': hostname, 'psk_identity': hostname,
                 'server_active': address + ':10051', 'profiles': profiles,
                 'server_vmid': owning_guest['identity']['vmid'],
                 'server_hostname': owning_guest['identity']['hostname'],
                 'credential_file': '${inputs}/monitoring-agent.json'}
-            member = {'guest': guest_id, 'vmid': guest['identity']['vmid'],
+            member = {'guest': guest_id, **({'host_id': guest_id} if physical else {'vmid': guest['identity']['vmid']}),
                 'guest_hostname': guest['identity']['hostname'], 'hostname': hostname,
                 'psk_identity': hostname, 'profiles': list(profiles)}
             members.append(member)

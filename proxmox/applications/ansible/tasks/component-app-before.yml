@@ -1,4 +1,11 @@
 ---
+- name: Verify the selected Thread state before starting
+  ansible.builtin.command:
+    argv: "{{ otbr_state.argv }}"
+  changed_when: false
+  no_log: true
+  when: otbr_state is defined
+
 - name: Verify Scrypted state and exact recording mount before starting
   ansible.builtin.command:
     argv: "{{ scrypted_state.argv }}"

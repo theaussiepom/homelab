@@ -13,6 +13,7 @@ import component_current as current
 import component_generation as generation
 import component_recovery as recovery
 import deploy
+import component_target as targets
 from private_io import encoded, private_directory, read_json, regular, require, sha, write_new
 
 
@@ -41,7 +42,7 @@ def operations(packets, *, pending, environment):
     run = int(environment['GITHUB_RUN_ID'])
     for guest, packet in packets.items():
         cfg = configuration(packet)
-        work = Path(cfg['paths']['state_root'])/str(cfg['guest']['vmid'])
+        work = Path(cfg['paths']['state_root'])/str(targets.key(cfg))
         if not work.exists():
             continue
         private_directory(work)
@@ -80,8 +81,7 @@ def operations(packets, *, pending, environment):
             value = recovery.baseline(operation, cfg)
             marker = value['marker']
             original_cfg, _ = generation.sealed_inputs(marker['binding'])
-            require(all(original_cfg['guest'][key] == cfg['guest'][key] for key in ('vmid', 'hostname'))
-                    and original_cfg['site']['node'] == cfg['site']['node'],
+            require(targets.same_owner(original_cfg, cfg),
                     'Recover only this source-owned guest identity')
             require(guest not in selected, 'Preserve multiple unresolved operations for engineering review')
             selected[guest] = (original_cfg, operation, value)
@@ -158,17 +158,17 @@ def target(packet, work, environment, *, phase=None):
     cfg = configuration(packet)
     require(phase is None or phase in cfg['deployment']['phases'], 'Select one existing expected-input phase')
     temporary = Path(environment['RUNNER_TEMP'])/('reconcile-'+environment['GITHUB_RUN_ID']+'-'+
-        environment['GITHUB_RUN_ATTEMPT']+'-'+str(cfg['guest']['vmid'])+'.json')
+        environment['GITHUB_RUN_ATTEMPT']+'-'+str(targets.key(cfg))+'.json')
     recovery.once(temporary, packet)
     cfg, site = component_inputs.prepare(temporary, Path(cfg['deployment']['input_directory']).parent.parent, create=True)
     previous = current.owner_path(work)
     old = read_json(previous, private=True)
-    attempt = SimpleNamespace(receipt=previous, cfg=cfg, work=work, vmid=cfg['guest']['vmid'])
+    attempt = SimpleNamespace(receipt=previous, cfg=cfg, work=work, target_id=targets.key(cfg))
     prior = generation.previous(attempt)
     require(prior is not None, 'Reconciliation requires genuine existing guest ownership')
     _, old_cfg, apps = prior
     require(all(old_cfg['paths'][key] == cfg['paths'][key]
-                for key in ('api_token', 'private_key', 'known_hosts', 'ca_file')),
+                for key in recovery.credential_names(cfg)),
             'Reconciliation preserves commissioned credential and trust paths')
     runtime = read_json(Path(cfg['deployment']['runtime_file']), private=True)['applications']
     require(set(runtime) == set(apps), 'Reconcile existing applications only; no adoption or first installation')

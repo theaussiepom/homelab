@@ -23,8 +23,8 @@ from component_errors import ComponentError
 import test_component_small_types as small
 
 
-LIBRARY=('guest_templates','app_profiles','software','runtime_profiles','health_profiles','monitoring_profiles','backup_profiles')
-SITE=('contexts','networks','guests','apps','storage','secret_sources','devices')
+LIBRARY=('guest_templates','host_templates','app_profiles','software','runtime_profiles','health_profiles','monitoring_profiles','backup_profiles')
+SITE=('contexts','networks','guests','hosts','apps','storage','secret_sources','devices')
 ROOTS=((types,'template'),(types,'profile'),(types,'software'),(types,'runtime'),(types,'health'),
        (component_monitoring,'profile'),(component_backup,'profile'),(types,'context'),(types,'network'),(types,'guest'),
        (types,'app'),(types,'network_policy'),(component_secrets,'source'),(types,'device'))

@@ -9,6 +9,7 @@ import subprocess
 import commands
 from deployment_state import DeploymentAttempt,bootstrap_closed
 import proxmox_guest
+import component_target as target
 from private_io import require,read_json
 
 
@@ -41,7 +42,7 @@ def run(phase, packet, *, inputs=Path("/var/lib/homelab-inputs/ordinary"), envir
     phases = component_guest.phases(cfg)
     if (phase == component_guest.AGENT_PHASE and 'monitoring' not in cfg['app']
             or phase == component_guest.BACKUP_PHASE and 'backup' not in cfg['app']):
-        return {'status':'not_selected','vmid':cfg['guest']['vmid'],
+        return {'status':'not_selected',**target.binding(cfg),
                 'changed':False,'target_contacted':False}
     deferred = phase == 'http-checks'
     require(blocked_routes is None or deferred and route_executor is not None, 'Block only final web probes')
@@ -62,19 +63,23 @@ def run(phase, packet, *, inputs=Path("/var/lib/homelab-inputs/ordinary"), envir
         if deferred:
             import component_routed
             require(complete, 'Deferred routes require genuine completion of this exact run and binding')
-            return {'vmid':cfg['guest']['vmid'], **component_routed.run(
+            return {**target.binding(cfg), **component_routed.run(
                 cfg, site, attempt.work, attempt.operation, expected,
                 **({'executor': route_executor} if route_executor is not None else {}),
                 **({'blocked': blocked_routes} if blocked_routes else {}))}
         if complete:
-            return {'status':'passed','vmid':cfg['guest']['vmid'],'changed':False,'target_contacted':False}
+            return {'status':'passed',**target.binding(cfg),'changed':False,'target_contacted':False}
         if phase == 'infrastructure':
             attempt.begin_infrastructure()
             if component_recovery.enabled():
                 component_recovery.once(attempt.operation/'infrastructure-invocation.json', attempt.marker)
-            result=proxmox_guest.infrastructure(cfg,site,attempt.work,attempt.operation,expected,
-                previous_configuration=attempt.previous_configuration,
-                **({'state_identity':attempt.custody_identity} if attempt.custody_identity is not None else {}))
+            if target.physical(cfg):
+                import physical_host
+                result = physical_host.infrastructure(cfg, attempt.work)
+            else:
+                result=proxmox_guest.infrastructure(cfg,site,attempt.work,attempt.operation,expected,
+                    previous_configuration=attempt.previous_configuration,
+                    **({'state_identity':attempt.custody_identity} if attempt.custody_identity is not None else {}))
             attempt.infrastructure_complete(result)
         else:
             attempt.phase_ready(phase)
@@ -105,7 +110,7 @@ def run(phase, packet, *, inputs=Path("/var/lib/homelab-inputs/ordinary"), envir
                 import component_routed
                 component_routed.run(cfg, site, attempt.work, attempt.operation, expected)
             result=dict(result,changed=attempt.phase_complete(phase,result,ready,payload=payload))
-        return {'status':'passed','vmid':cfg['guest']['vmid'],**result}
+        return {'status':'passed',**target.binding(cfg),**result}
 
 
 def main():

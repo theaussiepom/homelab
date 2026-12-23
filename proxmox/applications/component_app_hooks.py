@@ -73,6 +73,14 @@ def _scrypted(app, compose_file):
             'scrypted_state': {'argv': argv}}
 
 
+def _otbr(app, compose_file):
+    import otbr_runtime
+    otbr_runtime.settings(app['settings'])
+    source = _data(app, '/data')
+    return {'helpers': [_helper('otbr_runtime.py'), _helper('private_io.py')],
+            'otbr_state': {'argv': ['python3', ROOT + 'otbr_runtime.py', 'preflight', '--data', source]}}
+
+
 def zigbee_argv(app, mode):
     """Use the existing helper's selected-data option with its fixed receipt."""
     require(mode in ('validate', 'health'), 'Select an existing Zigbee helper mode')
@@ -97,7 +105,7 @@ def _zigbee(app, compose_file):
         'single_coordinator_per_guest': True}}
 
 
-HANDLERS = {'pihole': _pihole, 'music_assistant': _music, 'zigbee2mqtt': _zigbee, 'scrypted': _scrypted}
+HANDLERS = {'pihole': _pihole, 'music_assistant': _music, 'zigbee2mqtt': _zigbee, 'scrypted': _scrypted, 'otbr': _otbr}
 
 
 def descriptors(app, *, compose_file):

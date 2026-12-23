@@ -45,7 +45,11 @@
       ansible.builtin.import_tasks: ../../common/ansible/network-ready.yml
       vars:
         network_ready_unit: docker.service
-      when: "'docker' in preparation_capabilities"
+      when: "'docker' in preparation_capabilities and component_physical is not defined"
+
+    - name: Configure the declared physical host network
+      ansible.builtin.import_tasks: tasks/physical-network.yml
+      when: component_physical is defined
 
     - name: Enable Docker
       ansible.builtin.systemd_service:

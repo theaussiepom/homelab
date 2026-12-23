@@ -41,10 +41,25 @@ def test_real_library_template_validator_rejects_site_identity(root):
 def test_network_fragment_role_bindings_and_protocol_constants_remain_usable(root):
  row={'direction':'out','proto':'udp','source':{'interface':'source'},'destination':{'endpoint':'resolver'},'port':{'endpoint':'resolver'},'comment':'declared DNS'}
  library(root,policies={'network':{'dns':{'rules':[row]}}});assert b.check(root,'stack')['status']=='passed'
- for address in ('127.0.0.1/32','224.0.0.251/32','0.0.0.0/0','198.18.1.0/24','8.8.8.8/32'):
+ for address in ('127.0.0.1/32','224.0.0.251/32','0.0.0.0/0','198.18.1.0/24','8.8.8.8/32','fe80::/10','2001:db8:50::/64'):
   changed=copy.deepcopy(row);changed['destination']=address;library(root,policies={'network':{'dns':{'rules':[changed]}}});assert b.check(root,'stack')['status']=='passed'
  changed=copy.deepcopy(row);changed['destination']='10.44.1.0/24';library(root,policies={'network':{'dns':{'rules':[changed]}}})
  assert b.check(root,'stack')['findings']==[{'path':'stack.json','line':1,'code':'concrete-network-policy'}]
+ for address in ('fe80::1/128','fe80:1::/64','fd00:50::/64'):
+  changed['destination']=address;library(root,policies={'network':{'dns':{'rules':[changed]}}})
+  assert b.check(root,'stack')['status']=='failed'
+
+@pytest.mark.parametrize('kind',['synthetic','mac','address'])
+def test_physical_example_allocations_use_the_same_public_boundary(root,example,kind):
+ from test_component_physical import physical_site
+ value=copy.deepcopy(example);value['hosts']=physical_site()['hosts']
+ host=value['hosts']['pi-router']
+ if kind=='mac':host['ethernet_mac']='d8:3a:dd:00:00:07'
+ if kind=='address':host['interfaces']['management']['address']='10.44.25.7'
+ source(root,value)
+ with patch.object(component_plan,'resolve'):
+  report=b.check(root,'stack')
+ assert report['status']==('passed' if kind=='synthetic' else 'failed')
 
 def test_authentication_metadata_is_type_only_and_concrete_policy_is_consumer_owned(root):
  library(root,authentication_profiles={'oidc':{'type':'cloudbeaver-oidc','required':True}});assert b.check(root,'stack')['status']=='passed'

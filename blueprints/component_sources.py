@@ -16,15 +16,15 @@ from component_errors import ComponentError, at
 
 SCHEMA = 'homelab-components-v1'
 POLICIES = ('network', 'transport', 'tls', 'middlewares', 'authentication')
-LIBRARY_MAPS = ('guest_templates', 'app_profiles', 'software', 'runtime_profiles',
+LIBRARY_MAPS = ('guest_templates', 'host_templates', 'app_profiles', 'software', 'runtime_profiles',
                 'health_profiles', 'authentication_profiles', 'monitoring_profiles',
                 'assets', 'bundles', 'backup_profiles')
-SITE_MAPS = ('contexts', 'networks', 'storage', 'guests', 'apps', 'domains',
+SITE_MAPS = ('contexts', 'networks', 'storage', 'guests', 'hosts', 'apps', 'domains',
              'external_endpoints', 'identity_providers', 'secret_sources', 'accounts',
              'devices', 'evidence', 'connections', 'exposures', 'images', 'host_aliases', 'address_groups')
-SITE_DEFINITIONS = {'guests': 'guest', 'apps': 'app',
+SITE_DEFINITIONS = {'guests': 'guest', 'hosts': 'host', 'apps': 'app',
                     'connections': 'connection', 'exposures': 'exposure'}
-KINDS = {'guest_templates': 'guest-template', 'app_profiles': 'app-profile',
+KINDS = {'guest_templates': 'guest-template', 'host_templates': 'host-template', 'app_profiles': 'app-profile',
          'software': 'software', 'runtime_profiles': 'runtime-profile',
          'health_profiles': 'health-profile', 'authentication_profiles': 'authentication-profile',
          'monitoring_profiles': 'monitoring-profile', 'bundles': 'bundle', 'backup_profiles': 'backup-profile'}
@@ -204,6 +204,10 @@ def site(path):
     require(spec['schema'] == SCHEMA and spec['kind'] == 'site')
     result = {'schema': SCHEMA, 'kind': 'site'}
     for kind in SITE_MAPS:
+        # Keep an unchanged guest-only site's normalized source unchanged.
+        # The optional physical collection is introduced only when authored.
+        if kind == 'hosts' and kind not in spec:
+            continue
         result[kind] = {}
         for key, row in named(spec.get(kind, {})).items():
             with at(kind, key):

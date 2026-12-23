@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 import monitoring_inputs as owned
+import component_target as target
 from private_io import encoded, private_directory, regular, require
 
 
@@ -46,6 +47,14 @@ def prepare(cfg, *, app=None, agent=False):
             return {}
     else:
         storage = server = False
+    if target.physical(cfg):
+        require(agent and set(selected['profiles']) <= {'linux', 'docker'},
+                'Physical hosts consume only their Linux and Docker agent identity')
+        _leaf(selected, 'credential_file', 'monitoring-agent.json')
+        root = Path(cfg['paths']['state_root'])/'monitoring-credentials'
+        private_directory(root.parent)
+        member = {'host_id': target.key(cfg), 'guest_hostname': cfg['host']['hostname']}
+        return {'monitoring-agent.json': encoded({'psk': owned.agent(root, member, None)})}
     owner = _server_owner(cfg, selected)
     if storage:
         _leaf(selected, 'storage_password_file', 'monitoring-storage-password')
