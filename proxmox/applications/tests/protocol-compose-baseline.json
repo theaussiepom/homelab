@@ -218,7 +218,7 @@
       "name": "homelab-monitoring",
       "services": {
         "zabbix_server": {
-          "image": "zabbix/zabbix-server-pgsql:ubuntu-7.0.32@sha256:bc0505eff209ab5ca9cfb6c7363f061b03b1a31ed529102274413febae54f002",
+          "image": "zabbix/zabbix-server-pgsql:ubuntu-7.0.32@sha256:e0376ae2ab641fb7d76869394f5f4a873a1393d52171b0aaeacedeade9f673f8",
           "pull_policy": "missing",
           "restart": "always",
           "mem_limit": "768m",
