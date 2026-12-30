@@ -4,7 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
   "ansible-core==2.21.7",
-  "coverage==7.18.0",
+  "coverage==7.18.1",
   "cryptography==51.0.1",
   "PyYAML==6.0.5",
   "pytest==9.2.0",
